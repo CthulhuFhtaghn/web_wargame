@@ -344,11 +344,7 @@ svg.addEventListener('click', (e) => {
       const dmg = (t: Unit) => expectedDamage(sel, t, view!.map, false, assaultOnly(sel, t));
       enemies.sort((a, b) => dmg(b) - dmg(a));
       const t = enemies[0];
-      issue(sel, attackOrder(t.id, assaultOnly(sel, t)));
-      // After declaring the attack, offer its extra parameters (fire or assault).
-      // On a touch screen there is no hover preview, so the popup (with the forecast) appears for every attack.
-      if (assaultOptional(sel, t) || isMobile) openAttackOptions(sel, t, e.clientX, e.clientY);
-      return;
+      return issue(sel, attackOrder(t.id, assaultOnly(sel, t)));
     }
     if (k !== hexKey(sel.pos) && reachFor(sel).cost.has(k)) return issue(sel, { kind: 'move', path: [parseHexKey(k)] });
   }
@@ -419,25 +415,6 @@ function openMenu(k: string, x: number, y: number) {
   menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
 }
-/** Extra parameters of a just-declared attack: plain fire or assault. */
-function openAttackOptions(u: Unit, t: Unit, x: number, y: number) {
-  const cur = view!.orders[u.id];
-  const isAssault = cur?.kind === 'attack' && !!cur.assault;
-  const opt = (assault: boolean) => {
-    const f = attackForecast(u, t, assault);
-    return `<button data-attack="${assault ? 'assault' : 'fire'}" data-unit-id="${u.id}" class="${isAssault === assault ? 'cur' : ''}">
-      <span class="mi-kind">${isAssault === assault ? '●' : '○'}</span>
-      <span><b>${assault ? 'Assault' : 'Fire'}</b> <span class="muted">deal ≈${f.dealt}, take ≈${f.taken} ${f.returnNote}</span><br>
-      <span class="muted mi-note">${assault ? 'Melee weapons join, misses are rerolled once; takes the hex if it is cleared' : 'Ranged weapons only'}</span></span></button>`;
-  };
-  const opts = assaultOptional(u, t) ? opt(false) + opt(true) : opt(assaultOnly(u, t));
-  menu.innerHTML = `<div class="mi-title">Attack on ${label(t.id)}</div>${opts}`;
-  menu.hidden = false;
-  const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(x + 12, innerWidth - r.width - 8)}px`;
-  menu.style.top = `${Math.min(y + 12, innerHeight - r.height - 8)}px`;
-}
-
 function setAssault(u: Unit, assault: boolean) {
   const o = view?.orders[u.id];
   if (o?.kind !== 'attack') return;
@@ -450,10 +427,7 @@ function setAssault(u: Unit, assault: boolean) {
 menu.addEventListener('click', (e) => {
   const b = (e.target as Element).closest('button');
   if (!b) return;
-  if (b.dataset.attack) {
-    const u = unitById(b.dataset.unitId!);
-    if (u) setAssault(u, b.dataset.attack === 'assault');
-  } else if (b.dataset.unit) selectUnit(b.dataset.unit);
+  if (b.dataset.unit) selectUnit(b.dataset.unit);
   else if (b.dataset.hex) selectHex(b.dataset.hex);
   closeMenu();
   render();
@@ -655,9 +629,14 @@ function renderUnitPanel() {
     const o = view.orders[u.id];
     const cancel = o && mine(u) && canIssue() ? ' <button class="x" data-act="clear" title="Cancel order (Del), the unit will defend">✕</button>' : '';
     html += `<div class="order-line">Order: <b>${orderText(o)}</b>${cancel}</div>`;
+    // Current attack order: its forecast and its parameters (Assault) live right here.
     const tgt = o?.kind === 'attack' ? unitById(o.targetId) : undefined;
-    if (o?.kind === 'attack' && tgt && mine(u) && canIssue() && assaultOptional(u, tgt))
-      html += `<label class="order-opt"><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault <span class="muted">(melee, rerolls misses, takes the hex; return fire comes first)</span></label>`;
+    if (o?.kind === 'attack' && tgt) {
+      const f = attackForecast(u, tgt, !!o.assault);
+      html += `<div class="order-sum">Expected: deal ≈ <b>${f.dealt}</b>, take ≈ <b>${f.taken}</b> <span class="muted">${f.returnNote}</span></div>`;
+      if (mine(u) && canIssue() && assaultOptional(u, tgt))
+        html += `<label class="order-opt"><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault <span class="muted">(melee, rerolls misses, takes the hex; return fire comes first)</span></label>`;
+    }
     if (mine(u)) {
       // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
       const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;

@@ -104,9 +104,7 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 #hex-menu .mi-kind { font-size: 11px; color: var(--muted); width: 36px; flex: none; }
 #hex-menu button.enemy .mi-kind { color: #f08a86; }
 #hex-menu button.own .mi-kind { color: #8fb8ef; }
-#hex-menu .mi-title { font-size: 12px; color: var(--muted); padding: 6px 10px 2px; }
-#hex-menu button.cur { background: var(--panel2); }
-#hex-menu .mi-note { font-size: 11px; }
+.order-sum { font-size: 13px; margin: 4px 2px; }
 .order-opt { display: flex; gap: 6px; align-items: baseline; margin: 4px 0; font-size: 13px; cursor: pointer; }
 .order-assault { stroke-width: 5 !important; stroke-dasharray: none !important; }
 .order-line { display: flex; align-items: center; gap: 6px; }

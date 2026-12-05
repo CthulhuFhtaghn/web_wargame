@@ -43,7 +43,7 @@ client            battle screen: Vite + TypeScript, map drawn in SVG
 
 ## Mobile
 
-The client detects the device on load (and on resize): a touch-first device (`pointer: coarse`, no hover) or a screen narrower than 760 px gets the mobile layout. The map fills the screen and the side panel becomes a bottom sheet with tabs (Selected / Battalions / Log). Touch controls: tap = click, drag = pan, pinch = zoom, long press = hex menu. Without hover, every attack opens a popup with the damage forecast. Force a layout with `?ui=mobile` or `?ui=desktop`.
+The client detects the device on load (and on resize): a touch-first device (`pointer: coarse`, no hover) or a screen narrower than 760 px gets the mobile layout. The map fills the screen and the side panel becomes a bottom sheet with tabs (Selected / Battalions / Log). Touch controls: tap = click, drag = pan, pinch = zoom, long press = hex menu. The forecast of an attack order is shown under the order in the Selected tab. Force a layout with `?ui=mobile` or `?ui=desktop`.
 
 ## Rules implemented so far
 
@@ -55,7 +55,7 @@ Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit
 - **Rivers:** rivers run along hex edges. Crossing costs +1 MP; vehicles (Can't Cross Rivers) cross only by a bridge; an assault across a river adds +20 to the defender's resistance, ordinary fire is unaffected. Bridges remove both penalties. Constants `RIVER_CROSSING_COST` and `RIVER_ASSAULT_PENALTY` in `data.ts`.
 - **Stacking:** several units of one side can share a hex, up to a terrain limit (`STACK_LIMIT` in `data.ts`): plain 3, forest 2, hills 2. Enemies never share a hex. A full hex can be neither entered nor crossed.
 - **Combat:** hit chance `accuracy / (accuracy + resistance)`, resistance = defence + cover + defend bonus + 10 per hex of range beyond the first. Armor is a save: `max(0, armor − penetration)`. Damage per hit = `min(weapon damage, damage cap)`. Weapon counts shrink with HP.
-- **Assault:** an attack on an adjacent target can be switched to an assault (popup after the attack click, or the checkbox in the unit panel). Melee weapons (Claws) work only in an assault; Crawlers and the Hermit Tank always assault. The defender fires first; the assaulter then attacks with what it has left and rerolls each miss once. A surviving assaulter takes the target hex if it is cleared and it can step in.
+- **Assault:** an attack on an adjacent target can be switched to an assault (checkbox under the current order in the unit panel, next to the expected damage). Melee weapons (Claws) work only in an assault; Crawlers and the Hermit Tank always assault. The defender fires first; the assaulter then attacks with what it has left and rerolls each miss once. A surviving assaulter takes the target hex if it is cleared and it can step in.
 - **Return fire:** a unit hit by ordinary fire that isn't attacking this turn fires back once (ranged weapons only). Artillery neither returns fire nor receives it (No Return Fire).
 - **Simultaneous fire:** damage is computed from HP at the start of the fire phase and applied at the end.
 - **Vision:** units see up to their vision range, without line of sight.

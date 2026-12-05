@@ -1,0 +1,126 @@
+# Unit Design: Battalions & Monsters
+
+Dec 3, 2026 · @Егор
+
+## Overview and combat model
+
+Seven player battalions face three monster types; players get breadth and combined arms, monsters get few, blunt units that a simple AI can drive. All numbers below are a first balance pass, meant to be tuned in playtests.
+
+**Unit stats.** Every unit has max health (HP), movement points (MP), a movement type (foot, wheeled or tracked), an armor type (soft or armored) with an armor value, defence, damage cap and vision range in hexes. Morale is not in the game for now.
+
+**Weapons.** Each unit carries a list of weapons, each with a max count. Weapon stats (accuracy, penetration, damage, range) live in the weapon profile tables. Each count makes one d100 attack roll per turn, and each hit that armor does not stop removes HP equal to the weapon's damage.
+
+**Damage cap.** A single hit can never remove more HP than the target's damage cap: damage taken = min(weapon damage, damage cap). Infantry-type battalions have cap 1, because a shell kills a few men, not a battalion's worth. Vehicles and big monsters have cap equal to their HP. This makes high-damage weapons pay off only against large targets.
+
+**Hit chance.**
+
+```latex
+P_{hit} = \frac{accuracy}{accuracy + resistance}
+```
+
+```latex
+resistance = defence + terrain\ cover + defend\ order + range\ penalty
+```
+
+Terrain cover: forest +30, hills +20, open 0.
+
+- Defend order: +15 while the unit holds a defend order.
+- Range penalty: +10 per hex beyond the first, the same for every weapon.
+
+**Armor save.** Armor works like a tabletop armor save: it gives the target a chance to ignore a hit, and penetration lowers that chance. After a hit, roll d100; if the roll is at or below the save, the hit is ignored.
+
+```latex
+save = \max(0,\ armor\ value - penetration)
+```
+
+```latex
+P_{damage} = P_{hit} \times \left(1 - \frac{save}{100}\right)
+```
+
+Armor value and penetration are both on a 0–100 scale. Soft units have armor 0, so every hit on them deals damage. Example: an AT gun (penetration 55) hits a Hermit Tank (armor 90), so the save is 35% and about two hits in three get through.
+
+**Weapon attrition.** Weapon counts shrink in proportion to remaining health, rounded to the nearest whole count. They are recomputed whenever health changes. Lost weapons are picked at random, weighted by current count, and the unit info panel shows current and max counts. Healing restores counts the same way.
+
+Worked example: an infantry battalion's rifles (accuracy 30, damage 1) fire at Crawlers (defence 15) in a forest one hex away. Resistance is 15 + 30 = 45, so each of 8 rolls hits 40% of the time, about 3.2 HP per turn.
+
+## Player units
+
+Weapons are listed as name ×max count; their stats are in the weapon profiles below. Armor shows the armor value for armored units. Vision is in hexes.
+
+| Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | Special abilities |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Infantry Battalion | 10 | 3 | Foot | Soft | 20 | 1 | 2 | Rifles ×8; Machine guns ×2; Mortars ×1 | — |
+| Motorized Infantry | 9 | 5 | Wheeled | Soft | 15 | 1 | 2 | Rifles ×6; Machine guns ×3 | — |
+| Light Tanks | 8 | 6 | Tracked | Armored 40 | 15 | 8 | 3 | Light guns ×3; Coaxial MGs ×3 | Breakthrough |
+| Medium Tanks | 8 | 5 | Tracked | Armored 60 | 10 | 8 | 2 | Main guns ×2; Coaxial MGs ×3 | Breakthrough |
+| Recon Battalion | 6 | 7 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage |
+| Anti-Tank Battalion | 6 | 3 | Foot | Soft | 15 | 1 | 2 | AT guns ×3 | — |
+| Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire |
+
+### Player weapon profiles
+
+| Weapon | Accuracy | Penetration | Damage | Range (hexes) | Used by |
+| --- | --- | --- | --- | --- | --- |
+| Rifles | 30 | 0 | 1 | 1 | Infantry, Motorized Infantry |
+| Carbines | 25 | 0 | 1 | 1 | Recon |
+| Machine guns | 40 | 10 | 1 | 2 | Infantry, Motorized Infantry |
+| Armored-car MGs | 35 | 10 | 1 | 2 | Recon |
+| Coaxial MGs | 35 | 10 | 1 | 1 | Light Tanks, Medium Tanks |
+| Mortars | 25 | 10 | 2 | 3 | Infantry |
+| Light guns | 40 | 25 | 1 | 2 | Light Tanks |
+| Main guns | 45 | 40 | 2 | 2 | Medium Tanks |
+| AT guns | 45 | 55 | 3 | 2 | Anti-Tank |
+| Howitzers | 35 | 30 | 2 | 2–6 | Field Artillery |
+
+## Monster units
+
+Monsters have few types and mostly short-range attacks, so the AI only needs to pick a target and close in. They have no special abilities. Crawlers move as foot, the Hermit Tank as tracked.
+
+| Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | AI role |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Crawlers | 12 | 4 | Foot | Soft | 15 | 1 | 2 | Claws ×8 | Mass, rush the nearest target |
+| Carapace Crawlers | 10 | 3 | Foot | Armored 85 | 15 | 2 | 2 | Mandibles ×6 | Lead crawler waves, soak fire |
+| Hermit Tank | 12 | 2 | Tracked | Armored 90 | 5 | 12 | 3 | Claws ×4; Heavy cannon ×1 | Slow breaker, hit the strongest position |
+
+### Monster weapon profiles
+
+| Weapon | Accuracy | Penetration | Damage | Range (hexes) | Used by |
+| --- | --- | --- | --- | --- | --- |
+| Claws | 25 | 0 | 1 | 1 | Crawlers, Hermit Tank |
+| Mandibles | 35 | 20 | 1 | 1 | Carapace Crawlers |
+| Heavy cannon | 60 | 70 | 4 | 1 | Hermit Tank |
+
+Rifles still hurt armored monsters, but weakly: against Carapace Crawlers (armor 85) only 15% of rifle hits get through, against an AT gun's 70%.
+
+## Special abilities
+
+Only player units have special abilities. Passive abilities are always on; togglable ones the player switches on or off.
+
+| Ability | Unit | Type | Effect |
+| --- | --- | --- | --- |
+| Breakthrough | Light tanks, Medium Tanks | Togglable | Move into a hex just vacated by a destroyed or retreating enemy, ignoring enemy zones of control for that move. |
+| Disengage | Recon Battalion | Passive | Ignores enemy zones of control when leaving an adjacent hex. |
+| Indirect Fire | Field Artillery | Passive | Fires at any visible hex within weapon range; no line of sight needed. |
+| Deploy | Field Artillery | Passive | Cannot fire in a turn it has moved. |
+| No Return Fire | Field Artillery | Passive | A unit attacked by Field Artillery cannot fire back at it, and Field Artillery never fires back when it is attacked. |
+
+## Balance notes
+
+These are first-pass numbers; expected damage per turn below is the main thing to check in playtests. All cases are at range 1 and count every weapon the attacker has.
+
+| Attacker → target | Expected damage per turn | Target HP |
+| --- | --- | --- |
+| Infantry → Crawlers, open | 7.4 | 12 |
+| Crawlers → Infantry, forest | 2.7 | 10 |
+| Infantry → Carapace Crawlers, open | 1.5 | 10 |
+| Anti-Tank → Crawlers, open | 2.3 | 12 |
+| Anti-Tank → Carapace Crawlers, open | 3.2 | 10 |
+| Anti-Tank → Hermit Tank | 5.3 | 12 |
+| Medium Tanks → Hermit Tank | 2.3 | 12 |
+| Hermit Tank → Medium Tanks | 4.6 | 8 |
+
+The Hermit Tank takes more than half of a Medium Tank battalion's HP in one turn, so players should meet it with AT guns and artillery rather than tanks.
+
+Open question:
+
+- [ ] Does the soft/armored type still need to exist, now that soft simply means armor 0? It could stay as a tag for targeting rules later.

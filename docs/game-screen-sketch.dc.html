@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Игровой экран варгейма</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&amp;family=PT+Sans:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#161914}
+a{color:#e0b341}a:hover{color:#f2cf6e}
+button:focus-visible,input:focus-visible{outline:2px solid #f2c230;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #161914; color: #ebe7d8; font-family: 'PT Sans', system-ui, sans-serif; font-size: 15px; display: flex; flex-direction: column">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; padding: 12px 20px; background: #1f231c; border-bottom: 1px solid #353b2f">
+    <div style="display: flex; flex-direction: column; gap: 2px; min-width: 200px">
+      <div style="font-family: Oswald, sans-serif; font-weight: 600; font-size: 22px; letter-spacing: 0.04em; text-transform: uppercase">Операция «Рассвет»</div>
+      <div style="color: #b0b4a2; font-size: 14px">Ход <b style="color: #ebe7d8">7</b> из 15 · Вы играете за <b style="color: #8fb4ec">Союзников</b></div>
+    </div>
+
+    <nav aria-label="Фазы хода" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 420px">
+      <sc-for list="{{ phases }}" as="p" hint-placeholder-count="3">
+        <button type="button" onClick="{{ p.pick }}" style="{{ p.style }}" aria-current="{{ p.current }}">
+          <span style="{{ p.numStyle }}">{{ p.num }}</span>
+          <span style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15">
+            <span style="font-weight: 700">{{ p.label }}</span>
+            <span style="font-size: 12px; opacity: 0.85">{{ p.sub }}</span>
+          </span>
+        </button>
+      </sc-for>
+    </nav>
+
+    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+      <sc-if value="{{ phase0 }}" hint-placeholder-val="{{ true }}">
+        <span style="color: #b0b4a2; font-size: 14px">Приказы: <b style="color: #ebe7d8">{{ myOrderCount }} из {{ myUnitCount }}</b></span>
+      </sc-if>
+      <button type="button" onClick="{{ toggleReady }}" disabled="{{ readyDisabled }}" style="{{ readyStyle }}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"></path></svg>
+        {{ readyLabel }}
+      </button>
+    </div>
+  </header>
+
+  <main style="display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; align-items: flex-start">
+
+    <section aria-label="Карта" style="flex: 999 1 600px; min-width: 0; background: #1f231c; border: 1px solid #353b2f; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid #353b2f">
+        <h2 style="margin: 0; font-family: Oswald, sans-serif; font-weight: 500; font-size: 17px; letter-spacing: 0.05em; text-transform: uppercase">Карта сектора</h2>
+        <div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: #c9ccbd">
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 22px; height: 4px; background: #8fb4ec; display: inline-block"></span>Движение</span>
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 22px; height: 4px; background: repeating-linear-gradient(90deg, #8fb4ec 0 6px, transparent 6px 10px); display: inline-block"></span>Атака</span>
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; background: #3d6fb8; border-radius: 2px; display: inline-block"></span>Союзники</span>
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; background: #b0561c; border-radius: 2px; display: inline-block"></span>Ось</span>
+        </div>
+      </div>
+
+      <div style="overflow: auto; background: #6f6b55; padding: 12px">
+        <div style="position: relative; width: 910px; height: 567px; margin: 0 auto">
+          <sc-for list="{{ hexes }}" as="h" hint-placeholder-count="20">
+            <button type="button" onClick="{{ h.pick }}" style="{{ h.style }}" aria-label="{{ h.label }}">
+              <sc-if value="{{ h.forest }}" hint-placeholder-val="{{ false }}">
+                <svg width="30" height="20" viewBox="0 0 30 20" aria-hidden="true" style="position: absolute; left: 14px; top: 23px"><path d="M5 18L9 8l4 10zM13 16l4-11 4 11zM19 18l4-9 4 9z" fill="#5d7843"></path></svg>
+              </sc-if>
+              <sc-if value="{{ h.hill }}" hint-placeholder-val="{{ false }}">
+                <svg width="32" height="16" viewBox="0 0 32 16" aria-hidden="true" style="position: absolute; left: 13px; top: 26px"><path d="M2 14c3-8 9-8 12 0M14 14c3-10 11-10 15 0" fill="none" stroke="#8a6a3e" stroke-width="2.2" stroke-linecap="round"></path></svg>
+              </sc-if>
+              <sc-if value="{{ h.reach }}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; inset: 0; background: rgba(255, 255, 240, 0.42)"></span>
+              </sc-if>
+              <sc-if value="{{ h.sel }}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; inset: 0; background: rgba(242, 194, 48, 0.55)"></span>
+              </sc-if>
+            </button>
+          </sc-for>
+
+          <sc-for list="{{ dests }}" as="d" hint-placeholder-count="2">
+            <span style="{{ d.style }}"></span>
+          </sc-for>
+
+          <sc-for list="{{ arrows }}" as="a" hint-placeholder-count="2">
+            <span style="{{ a.style }}"><span style="{{ a.lineStyle }}"></span><span style="{{ a.headStyle }}"></span></span>
+          </sc-for>
+
+          <sc-for list="{{ mapUnits }}" as="u" hint-placeholder-count="6">
+            <button type="button" onClick="{{ u.pick }}" style="{{ u.style }}" aria-label="{{ u.label }}">
+              <span style="{{ u.chipStyle }}">
+                <span style="font-size: 8px; line-height: 8px; font-weight: 700; color: #fff; letter-spacing: 1px">II</span>
+                <sc-if value="{{ u.isInf }}" hint-placeholder-val="{{ true }}">
+                  <svg width="28" height="17" viewBox="0 0 28 17" aria-hidden="true"><rect x="1" y="1" width="26" height="15" fill="none" stroke="#fff" stroke-width="1.6"></rect><path d="M1 1l26 15M27 1L1 16" stroke="#fff" stroke-width="1.6"></path></svg>
+                </sc-if>
+                <sc-if value="{{ u.isTank }}" hint-placeholder-val="{{ false }}">
+                  <svg width="28" height="17" viewBox="0 0 28 17" aria-hidden="true"><rect x="1" y="1" width="26" height="15" fill="none" stroke="#fff" stroke-width="1.6"></rect><rect x="6" y="4.5" width="16" height="8" rx="4" fill="none" stroke="#fff" stroke-width="1.6"></rect></svg>
+                </sc-if>
+                <sc-if value="{{ u.isAt }}" hint-placeholder-val="{{ false }}">
+                  <svg width="28" height="17" viewBox="0 0 28 17" aria-hidden="true"><rect x="1" y="1" width="26" height="15" fill="none" stroke="#fff" stroke-width="1.6"></rect><path d="M1 16L14 1l13 15" fill="none" stroke="#fff" stroke-width="1.6"></path></svg>
+                </sc-if>
+                <sc-if value="{{ u.owner }}" hint-placeholder-val="{{ false }}">
+                  <span style="position: absolute; right: -7px; top: -7px; width: 16px; height: 16px; border-radius: 50%; background: #f4f1e6; color: #1d211b; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,0.5)">{{ u.owner }}</span>
+                </sc-if>
+                <sc-if value="{{ u.defend }}" hint-placeholder-val="{{ false }}">
+                  <span style="position: absolute; left: -8px; top: -8px; width: 18px; height: 18px; border-radius: 50%; background: #1d211b; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 2px rgba(0,0,0,0.5)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f2c230" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path></svg></span>
+                </sc-if>
+                <sc-if value="{{ u.dmg }}" hint-placeholder-val="{{ false }}">
+                  <span style="position: absolute; left: 50%; top: -22px; transform: translateX(-50%); padding: 1px 5px; border-radius: 4px; background: #b3261e; color: #fff; font-size: 12px; font-weight: 700; white-space: nowrap">{{ u.dmg }}</span>
+                </sc-if>
+              </span>
+              <span style="width: 42px; height: 5px; background: rgba(0,0,0,0.45); border-radius: 3px; overflow: hidden; display: block"><span style="{{ u.hpStyle }}"></span></span>
+            </button>
+          </sc-for>
+
+          <sc-if value="{{ phase1 }}" hint-placeholder-val="{{ false }}">
+            <div style="position: absolute; left: 50%; top: 16px; transform: translateX(-50%); padding: 10px 18px; border-radius: 8px; background: rgba(22, 25, 20, 0.92); color: #ebe7d8; font-weight: 700; display: flex; align-items: center; gap: 10px; box-shadow: 0 4px 14px rgba(0,0,0,0.4)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#e0b341" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"></path></svg>
+              ИИ отдаёт приказы за Ось…
+            </div>
+          </sc-if>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 10px 16px; border-top: 1px solid #353b2f; font-size: 13px; color: #c9ccbd">
+        <span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; background: #d3cca5; display: inline-block; border-radius: 2px"></span><b style="color: #ebe7d8">Равнина</b> — движение 1</span>
+        <span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; background: #8fa56d; display: inline-block; border-radius: 2px"></span><b style="color: #ebe7d8">Лес</b> — движение 2, оборона +2</span>
+        <span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; background: #c3a473; display: inline-block; border-radius: 2px"></span><b style="color: #ebe7d8">Холмы</b> — движение 2, оборона +1</span>
+      </div>
+
+      <div style="{{ replayBoxStyle }}">
+        <div style="display: flex; align-items: center; gap: 6px">
+          <button type="button" onClick="{{ toStart }}" disabled="{{ replayOff }}" aria-label="В начало" style="width: 44px; height: 44px; border-radius: 8px; border: 1px solid #4a5242; background: #2a2f25; color: #ebe7d8; display: flex; align-items: center; justify-content: center; cursor: pointer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14M19 5l-9 7 9 7z"></path></svg>
+          </button>
+          <button type="button" onClick="{{ stepBack }}" disabled="{{ replayOff }}" aria-label="Шаг назад" style="width: 44px; height: 44px; border-radius: 8px; border: 1px solid #4a5242; background: #2a2f25; color: #ebe7d8; display: flex; align-items: center; justify-content: center; cursor: pointer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>
+          </button>
+          <button type="button" onClick="{{ togglePlay }}" disabled="{{ replayOff }}" aria-label="{{ playLabel }}" style="width: 52px; height: 44px; border-radius: 8px; border: 0; background: #e0b341; color: #1d211b; display: flex; align-items: center; justify-content: center; cursor: pointer">
+            <sc-if value="{{ playing }}" hint-placeholder-val="{{ false }}">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14"></rect><rect x="14" y="5" width="4" height="14"></rect></svg>
+            </sc-if>
+            <sc-if value="{{ notPlaying }}" hint-placeholder-val="{{ true }}">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"></path></svg>
+            </sc-if>
+          </button>
+          <button type="button" onClick="{{ stepFwd }}" disabled="{{ replayOff }}" aria-label="Шаг вперёд" style="width: 44px; height: 44px; border-radius: 8px; border: 1px solid #4a5242; background: #2a2f25; color: #ebe7d8; display: flex; align-items: center; justify-content: center; cursor: pointer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg>
+          </button>
+        </div>
+        <div style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 4px; min-width: 0">
+          <label for="replay-step" style="font-size: 13px; color: #c9ccbd">Повтор фазы выполнения · <b style="color: #ebe7d8">{{ stepText }}</b></label>
+          <input id="replay-step" type="range" min="0" max="4" step="1" value="{{ step }}" onChange="{{ scrub }}" disabled="{{ replayOff }}" style="width: 100%; accent-color: #e0b341">
+          <div style="display: flex; justify-content: space-between; font-size: 12px; color: #b0b4a2">
+            <span>Начало</span><span>Движение</span><span>Движение</span><span>Атаки</span><span>Итоги</span>
+          </div>
+        </div>
+        <sc-if value="{{ replayOff }}" hint-placeholder-val="{{ true }}">
+          <span style="font-size: 13px; color: #b0b4a2; max-width: 220px">Повтор откроется в фазе выполнения, когда все приказы будут отданы.</span>
+        </sc-if>
+      </div>
+    </section>
+
+    <aside style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+      <section aria-label="Выбранный юнит" style="background: #1f231c; border: 1px solid #353b2f; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; gap: 12px; align-items: center">
+          <span style="{{ sel.bigChip }}">
+            <sc-if value="{{ sel.isInf }}" hint-placeholder-val="{{ true }}">
+              <svg width="40" height="25" viewBox="0 0 28 17" aria-hidden="true"><rect x="1" y="1" width="26" height="15" fill="none" stroke="#fff" stroke-width="1.4"></rect><path d="M1 1l26 15M27 1L1 16" stroke="#fff" stroke-width="1.4"></path></svg>
+            </sc-if>
+            <sc-if value="{{ sel.isTank }}" hint-placeholder-val="{{ false }}">
+              <svg width="40" height="25" viewBox="0 0 28 17" aria-hidden="true"><rect x="1" y="1" width="26" height="15" fill="none" stroke="#fff" stroke-width="1.4"></rect><rect x="6" y="4.5" width="16" height="8" rx="4" fill="none" stroke="#fff" stroke-width="1.4"></rect></svg>
+            </sc-if>
+            <sc-if value="{{ sel.isAt }}" hint-placeholder-val="{{ false }}">
+              <svg width="40" height="25" viewBox="0 0 28 17" aria-hidden="true"><rect x="1" y="1" width="26" height="15" fill="none" stroke="#fff" stroke-width="1.4"></rect><path d="M1 16L14 1l13 15" fill="none" stroke="#fff" stroke-width="1.4"></path></svg>
+            </sc-if>
+          </span>
+          <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <h2 style="margin: 0; font-family: Oswald, sans-serif; font-weight: 500; font-size: 19px; line-height: 1.2">{{ sel.name }}</h2>
+            <span style="color: #b0b4a2; font-size: 14px">{{ sel.sub }}</span>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #c9ccbd">Боеспособность (health)</span><b>{{ sel.hp }} / 100</b></div>
+          <div style="height: 10px; border-radius: 5px; background: #353b2f; overflow: hidden"><div style="{{ sel.hpStyle }}"></div></div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+          <sc-for list="{{ sel.stats }}" as="st" hint-placeholder-count="4">
+            <div style="background: #272c24; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px">
+              <span style="font-size: 12px; color: #b0b4a2">{{ st.label }}</span>
+              <span style="font-weight: 700; font-size: 16px">{{ st.value }}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="font-size: 14px; color: #c9ccbd">Местность: <b style="color: #ebe7d8">{{ sel.terrain }}</b></div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <h3 style="margin: 0; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #b0b4a2">Приказ</h3>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+            <button type="button" onClick="{{ modeMove }}" disabled="{{ cantOrder }}" style="{{ btnMove }}">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"></path></svg>
+              Движение
+            </button>
+            <button type="button" onClick="{{ modeAttack }}" disabled="{{ cantOrder }}" style="{{ btnAttack }}">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7"></circle><path d="M12 2v5M12 17v5M2 12h5M17 12h5"></path></svg>
+              Атака
+            </button>
+            <button type="button" onClick="{{ modeDefend }}" disabled="{{ cantOrder }}" style="{{ btnDefend }}">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path></svg>
+              Оборона
+            </button>
+          </div>
+          <div style="background: #272c24; border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px">
+            <span style="font-size: 14px">{{ orderText }}</span>
+            <sc-if value="{{ canCancel }}" hint-placeholder-val="{{ false }}">
+              <button type="button" onClick="{{ cancelOrder }}" style="min-height: 36px; padding: 0 12px; border-radius: 6px; border: 1px solid #4a5242; background: transparent; color: #ebe7d8; font: inherit; font-size: 13px; cursor: pointer">Отменить</button>
+            </sc-if>
+          </div>
+          <sc-if value="{{ hint }}" hint-placeholder-val="{{ false }}">
+            <div style="font-size: 13px; color: #f2cf6e">{{ hint }}</div>
+          </sc-if>
+        </div>
+      </section>
+
+      <section aria-label="Мои юниты" style="background: #1f231c; border: 1px solid #353b2f; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+        <h3 style="margin: 0; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #b0b4a2">Мои батальоны</h3>
+        <sc-for list="{{ myUnits }}" as="m" hint-placeholder-count="3">
+          <button type="button" onClick="{{ m.pick }}" style="{{ m.style }}">
+            <span style="{{ m.dot }}"></span>
+            <span style="flex: 1; text-align: left">{{ m.name }}</span>
+            <span style="font-size: 13px; color: #c9ccbd">{{ m.status }}</span>
+          </button>
+        </sc-for>
+      </section>
+
+      <section aria-label="Игроки" style="background: #1f231c; border: 1px solid #353b2f; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <h3 style="margin: 0; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #b0b4a2">Игроки</h3>
+        <sc-for list="{{ sides }}" as="sd" hint-placeholder-count="2">
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <div style="{{ sd.headStyle }}">{{ sd.name }}</div>
+            <sc-for list="{{ sd.players }}" as="pl" hint-placeholder-count="2">
+              <div style="display: flex; align-items: center; gap: 10px; padding: 6px 0">
+                <span style="width: 30px; height: 30px; border-radius: 50%; background: #353b2f; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px">{{ pl.initial }}</span>
+                <span style="flex: 1; display: flex; flex-direction: column; line-height: 1.2">
+                  <span style="font-weight: 700">{{ pl.name }}</span>
+                  <span style="font-size: 12px; color: #b0b4a2">{{ pl.units }}</span>
+                </span>
+                <span style="{{ pl.badgeStyle }}">{{ pl.status }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </sc-for>
+      </section>
+
+      <sc-if value="{{ phase2 }}" hint-placeholder-val="{{ false }}">
+        <section aria-label="Журнал хода" style="background: #1f231c; border: 1px solid #353b2f; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+          <h3 style="margin: 0; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #b0b4a2">Журнал хода</h3>
+          <sc-if value="{{ logEmpty }}" hint-placeholder-val="{{ false }}">
+            <span style="font-size: 14px; color: #b0b4a2">Запустите повтор, чтобы увидеть события.</span>
+          </sc-if>
+          <sc-for list="{{ log }}" as="lg" hint-placeholder-count="3">
+            <div style="display: flex; gap: 8px; align-items: baseline; font-size: 14px"><span style="{{ lg.dot }}"></span><span>{{ lg.text }}</span></div>
+          </sc-for>
+        </section>
+      </sc-if>
+    </aside>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"showOrders":{"editor":"boolean","default":true},"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      selected: 'u1', mode: null, phase: 0, ready: false, step: 0, playing: false,
+      orders: {
+        u1: { type: 'move', to: [5, 4] },
+        u6: { type: 'defend' },
+        u3: { type: 'defend' },
+        u4: { type: 'defend' },
+        u5: { type: 'move', to: [4, 3] }
+      }
+    };
+    this.ME = 'Егор';
+    this.TER = [
+      '..FF....HH....',
+      '.FFF...HHH..F.',
+      '..F.....H..FF.',
+      '......FF....F.',
+      '..H..FFF......',
+      '.HH...F...HH..',
+      '.H.......HHH..',
+      '....FF....H...',
+      '...FFF..F.....',
+      '....F...FF....'
+    ];
+    this.UNITS = [
+      { id: 'u1', side: 'ally', type: 'inf', name: '1-й стрелковый батальон', owner: 'Егор', hp: 82, pos: [3, 4] },
+      { id: 'u2', side: 'ally', type: 'tank', name: '12-й танковый батальон', owner: 'Егор', hp: 64, pos: [2, 6] },
+      { id: 'u6', side: 'ally', type: 'at', name: '45-й противотанковый батальон', owner: 'Егор', hp: 91, pos: [3, 7] },
+      { id: 'u3', side: 'ally', type: 'inf', name: '2-й стрелковый батальон', owner: 'Анна', hp: 100, pos: [4, 2] },
+      { id: 'u4', side: 'ally', type: 'at', name: '46-й противотанковый батальон', owner: 'Анна', hp: 88, pos: [2, 1] },
+      { id: 'u5', side: 'ally', type: 'tank', name: '14-й танковый батальон', owner: 'Мартин', hp: 75, pos: [1, 3] },
+      { id: 'e1', side: 'enemy', type: 'inf', name: '310-й пехотный батальон', owner: 'ИИ', hp: 70, pos: [6, 3] },
+      { id: 'e2', side: 'enemy', type: 'tank', name: '21-й танковый батальон', owner: 'ИИ', hp: 88, pos: [9, 5] },
+      { id: 'e3', side: 'enemy', type: 'at', name: '88-й противотанковый батальон', owner: 'ИИ', hp: 100, pos: [8, 7] },
+      { id: 'e4', side: 'enemy', type: 'inf', name: '311-й пехотный батальон', owner: 'ИИ', hp: 55, pos: [10, 2] },
+      { id: 'e5', side: 'enemy', type: 'tank', name: '22-й танковый батальон', owner: 'ИИ', hp: 40, pos: [11, 8] }
+    ];
+    this.AI_ORDERS = {
+      e1: { type: 'attack', target: 'u1' },
+      e2: { type: 'move', to: [6, 4] },
+      e3: { type: 'defend' },
+      e4: { type: 'move', to: [8, 2] },
+      e5: { type: 'move', to: [9, 7] }
+    };
+    this.TYPES = {
+      inf: { label: 'Пехотный батальон', atk: 6, def: 6, move: 2, range: 1 },
+      tank: { label: 'Танковый батальон', atk: 9, def: 5, move: 4, range: 1 },
+      at: { label: 'Противотанковый батальон', atk: '4 / 10 по танкам', def: 4, move: 2, range: 2 }
+    };
+    this.TERR = {
+      '.': { name: 'Равнина', note: 'без бонусов' },
+      F: { name: 'Лес', note: 'оборона +2' },
+      H: { name: 'Холмы', note: 'оборона +1' }
+    };
+  }
+
+  componentWillUnmount() { if (this.timer) clearInterval(this.timer); }
+
+  unit(id) { return this.UNITS.find((u) => u.id === id); }
+  dist(a, b) {
+    const cube = (p) => [p[0] - (p[1] - (p[1] & 1)) / 2, p[1]];
+    const A = cube(a), B = cube(b);
+    const dq = A[0] - B[0], dr = A[1] - B[1];
+    return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+  }
+  canOrder(u) {
+    const s = this.state;
+    return !!u && u.side === 'ally' && u.owner === this.ME && s.phase === 0 && !s.ready;
+  }
+  occupied(c, r) { return this.UNITS.some((u) => u.pos[0] === c && u.pos[1] === r); }
+
+  onHex(c, r) {
+    const s = this.state;
+    const u = this.unit(s.selected);
+    if (s.mode === 'move' && this.canOrder(u)) {
+      const d = this.dist(u.pos, [c, r]);
+      if (d >= 1 && d <= this.TYPES[u.type].move && !this.occupied(c, r)) {
+        this.setState({ orders: { ...s.orders, [u.id]: { type: 'move', to: [c, r] } }, mode: null });
+      }
+    }
+  }
+  onUnit(id) {
+    const s = this.state;
+    const sel = this.unit(s.selected);
+    const t = this.unit(id);
+    if (s.mode === 'attack' && this.canOrder(sel) && t.side === 'enemy') {
+      this.setState({ orders: { ...s.orders, [sel.id]: { type: 'attack', target: id } }, mode: null });
+      return;
+    }
+    this.setState({ selected: id, mode: null });
+  }
+  setMode(m) {
+    const s = this.state;
+    const u = this.unit(s.selected);
+    if (!this.canOrder(u)) return;
+    if (m === 'defend') {
+      this.setState({ orders: { ...s.orders, [u.id]: { type: 'defend' } }, mode: null });
+    } else {
+      this.setState({ mode: s.mode === m ? null : m });
+    }
+  }
+  stopTimer() { if (this.timer) { clearInterval(this.timer); this.timer = null; } }
+  setPhase(p) { this.stopTimer(); this.setState({ phase: p, step: p === 2 ? 0 : 0, playing: false, mode: null }); }
+  togglePlay() {
+    if (this.state.playing) { this.stopTimer(); this.setState({ playing: false }); return; }
+    if (this.state.step >= 4) this.setState({ step: 0 });
+    this.setState({ playing: true });
+    this.timer = setInterval(() => {
+      const st = this.state.step;
+      if (st >= 4) { this.stopTimer(); this.setState({ playing: false }); }
+      else this.setState({ step: st + 1 });
+    }, 900);
+  }
+
+  renderVals() {
+    const s = this.state;
+    const showOrders = this.props.showOrders ?? true;
+    const W = 60, H = 68, V = 51, P = 20;
+    const ALLY = '#3d6fb8', AXIS = '#b0561c';
+    const center = (p) => [P + p[0] * W + (p[1] % 2 ? W / 2 : 0) + W / 2, P + p[1] * V + H / 2];
+    const hexId = (p) => String(p[0] + 1).padStart(2, '0') + String(p[1] + 1).padStart(2, '0');
+    const sel = this.unit(s.selected);
+    const canOrder = this.canOrder(sel);
+
+    const orders = { ...s.orders };
+    if (s.phase === 2) Object.assign(orders, this.AI_ORDERS);
+    const t = s.phase === 2 ? Math.min(s.step, 2) / 2 : 0;
+
+    const posOf = (u) => {
+      const o = orders[u.id];
+      const a = center(u.pos);
+      if (o && o.type === 'move') {
+        const b = center(o.to);
+        return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      }
+      return a;
+    };
+    const finalHex = (u) => { const o = orders[u.id]; return o && o.type === 'move' ? o.to : u.pos; };
+
+    // damage
+    const dmgMap = {};
+    const base = { inf: 12, tank: 18, at: 10 };
+    Object.keys(orders).forEach((id) => {
+      const o = orders[id];
+      if (o.type !== 'attack') return;
+      const a = this.unit(id), tg = this.unit(o.target);
+      let d = (a.type === 'at' && tg.type === 'tank') ? 22 : base[a.type];
+      const to = orders[tg.id];
+      if (to && to.type === 'defend') d = Math.round(d * 0.6);
+      dmgMap[tg.id] = (dmgMap[tg.id] || 0) + d;
+    });
+    const showDmg = s.phase === 2 && s.step >= 4;
+    const hpOf = (u) => showDmg ? Math.max(0, u.hp - (dmgMap[u.id] || 0)) : u.hp;
+    const hpColor = (hp) => hp > 60 ? '#62b862' : hp > 30 ? '#e0b341' : '#e0533f';
+
+    // reachable
+    const reach = {};
+    if (s.mode === 'move' && canOrder) {
+      const mv = this.TYPES[sel.type].move;
+      for (let r = 0; r < 10; r++) for (let c = 0; c < 14; c++) {
+        const d = this.dist(sel.pos, [c, r]);
+        if (d >= 1 && d <= mv && !this.occupied(c, r)) reach[c + ',' + r] = true;
+      }
+    }
+
+    const hexes = [];
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 14; c++) {
+        const tt = this.TER[r][c];
+        const x = P + c * W + (r % 2 ? W / 2 : 0), y = P + r * V;
+        const bg = tt === 'F' ? '#8fa56d' : tt === 'H' ? '#c3a473' : '#d3cca5';
+        const isReach = !!reach[c + ',' + r];
+        hexes.push({
+          style: `position:absolute;left:${x + 1}px;top:${y + 1}px;width:${W - 2}px;height:${H - 2}px;padding:0;border:0;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:${bg};cursor:${isReach ? 'pointer' : 'default'};`,
+          forest: tt === 'F', hill: tt === 'H', reach: isReach,
+          sel: sel.pos[0] === c && sel.pos[1] === r,
+          label: `Гекс ${hexId([c, r])}, ${this.TERR[tt].name}`,
+          pick: () => this.onHex(c, r)
+        });
+      }
+    }
+
+    const arrows = [], dests = [];
+    if (showOrders) {
+      Object.keys(orders).forEach((id) => {
+        const o = orders[id];
+        const u = this.unit(id);
+        if (o.type === 'defend') return;
+        const col = u.side === 'ally' ? '#173f80' : '#8c3a08';
+        const a = center(u.pos);
+        let b;
+        if (o.type === 'move') {
+          b = center(o.to);
+          if (!(s.phase === 2 && s.step >= 2)) dests.push({ style: `position:absolute;left:${b[0] - 13}px;top:${b[1] - 13}px;width:26px;height:26px;border-radius:50%;border:3px dashed ${col};box-sizing:border-box;pointer-events:none;` });
+        } else {
+          b = posOf(this.unit(o.target));
+        }
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const L = Math.hypot(dx, dy) || 1;
+        const ux = dx / L, uy = dy / L;
+        const sx = a[0] + ux * 22, sy = a[1] + uy * 22;
+        const len = Math.max(14, L - 22 - (o.type === 'attack' ? 26 : 14));
+        const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+        const op = s.phase === 2 && s.step > 0 ? 0.45 : 0.95;
+        arrows.push({
+          style: `position:absolute;left:${sx}px;top:${sy - 8}px;width:${len}px;height:16px;transform-origin:0 8px;transform:rotate(${ang}deg);display:flex;align-items:center;pointer-events:none;opacity:${op};`,
+          lineStyle: o.type === 'attack'
+            ? `flex:1;height:4px;background:repeating-linear-gradient(90deg, ${col} 0 9px, transparent 9px 15px);`
+            : `flex:1;height:4px;background:${col};`,
+          headStyle: `width:0;height:0;border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:14px solid ${col};`
+        });
+      });
+    }
+
+    const mapUnits = this.UNITS.map((u) => {
+      const p = posOf(u);
+      const hp = hpOf(u);
+      const isSel = u.id === s.selected;
+      const isTarget = s.mode === 'attack' && canOrder && u.side === 'enemy';
+      const ring = isSel ? '0 0 0 3px #f2c230, 0 2px 5px rgba(0,0,0,0.5)' : isTarget ? '0 0 0 3px #e0533f, 0 2px 5px rgba(0,0,0,0.5)' : '0 2px 5px rgba(0,0,0,0.5)';
+      const o = orders[u.id];
+      return {
+        style: `position:absolute;left:${p[0] - 24}px;top:${p[1] - 21}px;width:48px;height:44px;padding:0;border:0;background:transparent;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;transition:left .8s ease, top .8s ease;z-index:${isSel ? 3 : 2};`,
+        chipStyle: `position:relative;width:46px;height:33px;box-sizing:border-box;border-radius:3px;background:${u.side === 'ally' ? ALLY : AXIS};border:1.5px solid rgba(0,0,0,0.4);box-shadow:${ring};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;`,
+        hpStyle: `display:block;height:100%;width:${hp}%;background:${hpColor(hp)};`,
+        isInf: u.type === 'inf', isTank: u.type === 'tank', isAt: u.type === 'at',
+        owner: u.side === 'ally' ? u.owner[0] : '',
+        defend: showOrders && !!o && o.type === 'defend',
+        dmg: showDmg && dmgMap[u.id] ? `−${dmgMap[u.id]}` : '',
+        label: `${u.name}, ${u.side === 'ally' ? 'Союзники' : 'Ось'}, боеспособность ${hp}`,
+        pick: () => this.onUnit(u.id)
+      };
+    });
+
+    // selected panel
+    const T = this.TYPES[sel.type];
+    const selHp = hpOf(sel);
+    const selHex = finalHex(sel);
+    const terr = this.TERR[this.TER[sel.pos[1]][sel.pos[0]]];
+    const so = orders[sel.id];
+    let orderText = 'Приказ не отдан';
+    if (so && so.type === 'move') orderText = `Движение → гекс ${hexId(so.to)} (${this.TERR[this.TER[so.to[1]][so.to[0]]].name.toLowerCase()})`;
+    if (so && so.type === 'attack') orderText = `Атака → ${this.unit(so.target).name}`;
+    if (so && so.type === 'defend') orderText = 'Оборона: защита ×1,5, юнит остаётся на месте';
+    if (sel.side === 'enemy' && s.phase !== 2) orderText = 'Приказы противника скрыты до фазы выполнения';
+    let hint = '';
+    if (s.mode === 'move') hint = `Кликните по подсвеченному гексу (до ${T.move} гексов).`;
+    if (s.mode === 'attack') hint = 'Кликните по вражескому батальону, чтобы назначить цель.';
+    if (!canOrder && sel.side === 'ally' && sel.owner !== this.ME) hint = `Этим батальоном командует ${sel.owner}. Вы видите его приказ, но не можете изменить.`;
+
+    const btn = (active) => `min-height:64px;padding:8px 4px;border-radius:8px;border:1px solid ${active ? '#e0b341' : '#4a5242'};background:${active ? '#e0b341' : '#2a2f25'};color:${active ? '#1d211b' : '#ebe7d8'};font:inherit;font-size:14px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:${canOrder ? 'pointer' : 'not-allowed'};opacity:${canOrder ? 1 : 0.45};`;
+
+    const selVals = {
+      name: sel.name,
+      sub: `${T.label} · ${sel.side === 'ally' ? 'Союзники' : 'Ось'} · ${sel.side === 'ally' ? 'командир ' + sel.owner : 'управляет ИИ'}`,
+      hp: selHp,
+      hpStyle: `height:100%;width:${selHp}%;background:${hpColor(selHp)};`,
+      bigChip: `flex:none;width:60px;height:44px;border-radius:4px;background:${sel.side === 'ally' ? ALLY : AXIS};display:flex;align-items:center;justify-content:center;border:1.5px solid rgba(0,0,0,0.4);`,
+      isInf: sel.type === 'inf', isTank: sel.type === 'tank', isAt: sel.type === 'at',
+      stats: [
+        { label: 'Атака', value: T.atk },
+        { label: 'Оборона', value: T.def },
+        { label: 'Движение', value: `${T.move} гекса` },
+        { label: 'Дальность атаки', value: `${T.range} ${T.range === 1 ? 'гекс' : 'гекса'}` }
+      ],
+      terrain: `${terr.name}, гекс ${hexId(sel.pos)} (${terr.note})`
+    };
+
+    // my units
+    const mine = this.UNITS.filter((u) => u.owner === this.ME);
+    const stLabel = (o) => !o ? 'нет приказа' : o.type === 'move' ? 'движение' : o.type === 'attack' ? 'атака' : 'оборона';
+    const myUnits = mine.map((u) => {
+      const o = s.orders[u.id];
+      const isSel = u.id === s.selected;
+      return {
+        name: u.name, status: stLabel(o),
+        dot: `width:10px;height:10px;border-radius:50%;flex:none;background:${o ? '#62b862' : '#e0b341'};`,
+        style: `min-height:44px;display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:8px;border:1px solid ${isSel ? '#e0b341' : 'transparent'};background:${isSel ? '#2f3529' : '#272c24'};color:#ebe7d8;font:inherit;font-size:14px;cursor:pointer;`,
+        pick: () => this.setState({ selected: u.id, mode: null })
+      };
+    });
+    const myOrderCount = mine.filter((u) => s.orders[u.id]).length;
+
+    // players
+    const badge = (kind) => {
+      const c = kind === 'ok' ? ['#244a24', '#9ee09e'] : kind === 'wait' ? ['#4a3d17', '#f2cf6e'] : ['#33382d', '#c9ccbd'];
+      return `font-size:12px;font-weight:700;padding:4px 8px;border-radius:999px;background:${c[0]};color:${c[1]};white-space:nowrap;`;
+    };
+    const playersReady = s.phase > 0;
+    const sides = [
+      {
+        name: 'Союзники', headStyle: `font-family:Oswald,sans-serif;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;color:#8fb4ec;border-bottom:1px solid #353b2f;padding-bottom:4px;`,
+        players: [
+          { initial: 'Е', name: 'Егор (вы)', units: '3 батальона', status: s.ready || playersReady ? 'Готов' : `Приказы ${myOrderCount}/3`, badgeStyle: badge(s.ready || playersReady ? 'ok' : 'wait') },
+          { initial: 'А', name: 'Анна', units: '2 батальона', status: 'Готова', badgeStyle: badge('ok') },
+          { initial: 'М', name: 'Мартин', units: '1 батальон', status: playersReady ? 'Готов' : 'Отдаёт приказы', badgeStyle: badge(playersReady ? 'ok' : 'wait') }
+        ]
+      },
+      {
+        name: 'Ось', headStyle: `font-family:Oswald,sans-serif;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;color:#f0a46a;border-bottom:1px solid #353b2f;padding-bottom:4px;`,
+        players: [
+          { initial: 'ИИ', name: 'ИИ «Штаб группы»', units: '5 батальонов', status: s.phase === 0 ? 'Ждёт фазы 2' : s.phase === 1 ? 'Планирует…' : 'Готов', badgeStyle: badge(s.phase === 2 ? 'ok' : s.phase === 1 ? 'wait' : 'idle') }
+        ]
+      }
+    ];
+
+    // phases
+    const phaseDefs = [
+      { label: 'Приказы игроков', sub: 'вы и союзники' },
+      { label: 'Приказы ИИ', sub: 'противник планирует' },
+      { label: 'Выполнение', sub: 'одновременно + повтор' }
+    ];
+    const phases = phaseDefs.map((d, i) => {
+      const active = i === s.phase, done = i < s.phase;
+      return {
+        num: done ? '✓' : String(i + 1), label: d.label, sub: d.sub, current: active ? 'step' : 'false',
+        style: `min-height:48px;display:flex;align-items:center;gap:10px;padding:6px 14px 6px 8px;border-radius:999px;border:1px solid ${active ? '#e0b341' : '#3a4134'};background:${active ? '#3a3420' : 'transparent'};color:${active ? '#ebe7d8' : done ? '#c9ccbd' : '#9a9e8d'};font:inherit;font-size:14px;cursor:pointer;`,
+        numStyle: `width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:${active ? '#e0b341' : done ? '#4a5242' : '#2a2f25'};color:${active ? '#1d211b' : '#ebe7d8'};`,
+        pick: () => this.setPhase(i)
+      };
+    });
+
+    // ready button
+    let readyLabel = s.ready ? 'Приказы отправлены · изменить' : 'Завершить приказы';
+    if (s.phase === 1) readyLabel = 'Ждём ИИ…';
+    if (s.phase === 2) readyLabel = 'Ход выполняется';
+    const readyPrimary = s.phase === 0 && !s.ready;
+    const readyStyle = `min-height:48px;padding:0 20px;border-radius:8px;border:1px solid ${readyPrimary ? '#e0b341' : '#4a5242'};background:${readyPrimary ? '#e0b341' : '#2a2f25'};color:${readyPrimary ? '#1d211b' : '#ebe7d8'};font:inherit;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;cursor:${s.phase === 0 ? 'pointer' : 'default'};opacity:${s.phase === 0 ? 1 : 0.6};`;
+
+    // replay
+    const stepNames = ['начало хода', 'движение, шаг 1', 'движение, шаг 2', 'атаки', 'итоги хода'];
+    const log = [];
+    if (s.phase === 2) {
+      Object.keys(orders).forEach((id) => {
+        const o = orders[id]; const u = this.unit(id);
+        const dot = `width:8px;height:8px;border-radius:50%;flex:none;background:${u.side === 'ally' ? '#8fb4ec' : '#f0a46a'};`;
+        if (o.type === 'move' && s.step >= 1) log.push({ dot, text: `${u.name} → гекс ${hexId(o.to)}` });
+        if (o.type === 'attack' && s.step >= 3) log.push({ dot, text: `${u.name} атакует: ${this.unit(o.target).name}${s.step >= 4 ? ', урон ' + dmgMap[o.target] : ''}` });
+        if (o.type === 'defend' && s.step >= 1) log.push({ dot, text: `${u.name} занимает оборону` });
+      });
+    }
+    const replayOff = s.phase !== 2;
+
+    return {
+      phases, phase0: s.phase === 0, phase1: s.phase === 1, phase2: s.phase === 2,
+      myOrderCount, myUnitCount: mine.length,
+      readyLabel, readyStyle, readyDisabled: s.phase !== 0,
+      toggleReady: () => { if (s.phase === 0) this.setState({ ready: !s.ready, mode: null }); },
+      hexes, arrows, dests, mapUnits,
+      sel: selVals, orderText, hint,
+      cantOrder: !canOrder,
+      canCancel: canOrder && !!s.orders[sel.id],
+      cancelOrder: () => { const o = { ...s.orders }; delete o[sel.id]; this.setState({ orders: o, mode: null }); },
+      btnMove: btn(s.mode === 'move' || (so && so.type === 'move' && !s.mode)),
+      btnAttack: btn(s.mode === 'attack' || (so && so.type === 'attack' && !s.mode)),
+      btnDefend: btn(so && so.type === 'defend' && !s.mode),
+      modeMove: () => this.setMode('move'),
+      modeAttack: () => this.setMode('attack'),
+      modeDefend: () => this.setMode('defend'),
+      myUnits, sides,
+      replayOff, step: s.step, playing: s.playing, notPlaying: !s.playing,
+      playLabel: s.playing ? 'Пауза' : 'Воспроизвести',
+      stepText: replayOff ? 'недоступен' : `шаг ${s.step} из 4 · ${stepNames[s.step]}`,
+      replayBoxStyle: `display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:12px 16px;border-top:1px solid #353b2f;background:${replayOff ? '#1c1f19' : '#262b22'};opacity:${replayOff ? 0.7 : 1};`,
+      toStart: () => { this.stopTimer(); this.setState({ step: 0, playing: false }); },
+      stepBack: () => { this.stopTimer(); this.setState({ step: Math.max(0, s.step - 1), playing: false }); },
+      stepFwd: () => { this.stopTimer(); this.setState({ step: Math.min(4, s.step + 1), playing: false }); },
+      togglePlay: () => this.togglePlay(),
+      scrub: (e) => { this.stopTimer(); this.setState({ step: Number(e.target.value), playing: false }); },
+      log, logEmpty: s.phase === 2 && log.length === 0
+    };
+  }
+}
+</script>
+</body>
+</html>

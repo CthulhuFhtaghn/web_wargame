@@ -41,6 +41,10 @@ client            battle screen: Vite + TypeScript, map drawn in SVG
 - **SVG without a framework**: enough for a map of a few hundred hexes, with clicks and highlighting for free. If maps grow or need heavier effects, the map renderer can move to Canvas/PixiJS without touching the engine or the server.
 - **Vitest** for engine tests.
 
+## Mobile
+
+The client detects the device on load (and on resize): a touch-first device (`pointer: coarse`, no hover) or a screen narrower than 760 px gets the mobile layout. The map fills the screen and the side panel becomes a bottom sheet with tabs (Selected / Battalions / Log). Touch controls: tap = click, drag = pan, pinch = zoom, long press = hex menu. Without hover, every attack opens a popup with the damage forecast. Force a layout with `?ui=mobile` or `?ui=desktop`.
+
 ## Rules implemented so far
 
 Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit-design.md) and live in `packages/engine/src/data.ts`.

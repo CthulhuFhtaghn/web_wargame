@@ -16,8 +16,8 @@ const lastRecord = () => history[history.length - 1] as TurnRecord | undefined;
 let selectedId: string | null = null;
 /** A selected hex (terrain info); mutually exclusive with selectedId. */
 let selectedHex: string | null = null;
-const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; };
-const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; };
+const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; sheetFollowSelection(); };
+const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; sheetFollowSelection(); };
 let hoverKey: string | null = null;
 let panX = 0, panY = 0, zoom = 1;
 let panMoved = false;
@@ -71,6 +71,49 @@ function onServerMessage(m: ServerMessage) {
       break;
   }
 }
+
+// ---------- Device type: phones and tablets get the mobile layout and touch controls ----------
+// Automatic: a touch-first device (coarse pointer, no hover) or a narrow screen. Override with ?ui=mobile / ?ui=desktop.
+const uiParam = new URLSearchParams(location.search).get('ui');
+const detectMobile = () =>
+  uiParam === 'mobile' || (uiParam !== 'desktop' && (matchMedia('(pointer: coarse) and (hover: none)').matches || innerWidth < 760));
+let isMobile = detectMobile();
+document.body.classList.toggle('mobile', isMobile);
+addEventListener('resize', () => {
+  const m = detectMobile();
+  if (m === isMobile) return;
+  isMobile = m;
+  document.body.classList.toggle('mobile', m);
+  centred = false;
+  render();
+});
+
+// Mobile bottom sheet: tabs "Selected / Battalions / Log"; tapping the open tab folds the sheet.
+let sheetTab: 'unit' | 'list' | 'log' = 'list';
+let sheetOpen = false;
+function applySheet() {
+  document.querySelectorAll<HTMLElement>('#side [data-tab]').forEach((el) => {
+    const on = el.dataset.tab === sheetTab;
+    if (el.tagName === 'BUTTON') el.classList.toggle('active', on && sheetOpen);
+    else el.classList.toggle('tab-on', on && sheetOpen);
+  });
+  $('side').classList.toggle('open', sheetOpen);
+}
+function sheetFollowSelection() {
+  if (!isMobile) return;
+  if (selectedId || selectedHex) { sheetTab = 'unit'; sheetOpen = true; }
+  else if (sheetTab === 'unit') sheetOpen = false;
+  applySheet();
+}
+document.getElementById('sheet-tabs')!.addEventListener('click', (e) => {
+  const b = (e.target as Element).closest<HTMLElement>('button[data-tab]');
+  if (!b) return;
+  const tab = b.dataset.tab as typeof sheetTab;
+  sheetOpen = !(sheetOpen && sheetTab === tab);
+  sheetTab = tab;
+  applySheet();
+});
+applySheet();
 
 // ---------- Helpers ----------
 const unitById = (id: string) => view?.units.find((u) => u.id === id);
@@ -144,8 +187,10 @@ function renderMap() {
   if (!centred) {
     const r = $('map-wrap').getBoundingClientRect();
     zoom = Math.min(1, (r.width - 20) / w, (r.height - 40) / h);
+    // On a phone the whole map would be too small to tap: keep hexes large and start at the players' (west) side.
+    if (isMobile) zoom = Math.max(zoom, 0.6);
     panX = Math.max(10, (r.width - w * zoom) / 2);
-    panY = Math.max(30, (r.height - h * zoom) / 2);
+    panY = isMobile ? 34 : Math.max(30, (r.height - h * zoom) / 2);
     centred = true;
     applyPan();
   }
@@ -301,7 +346,8 @@ svg.addEventListener('click', (e) => {
       const t = enemies[0];
       issue(sel, attackOrder(t.id, assaultOnly(sel, t)));
       // After declaring the attack, offer its extra parameters (fire or assault).
-      if (assaultOptional(sel, t)) openAttackOptions(sel, t, e.clientX, e.clientY);
+      // On a touch screen there is no hover preview, so the popup (with the forecast) appears for every attack.
+      if (assaultOptional(sel, t) || isMobile) openAttackOptions(sel, t, e.clientX, e.clientY);
       return;
     }
     if (k !== hexKey(sel.pos) && reachFor(sel).cost.has(k)) return issue(sel, { kind: 'move', path: [parseHexKey(k)] });
@@ -384,7 +430,8 @@ function openAttackOptions(u: Unit, t: Unit, x: number, y: number) {
       <span><b>${assault ? 'Assault' : 'Fire'}</b> <span class="muted">deal ≈${f.dealt}, take ≈${f.taken} ${f.returnNote}</span><br>
       <span class="muted mi-note">${assault ? 'Melee weapons join, misses are rerolled once; takes the hex if it is cleared' : 'Ranged weapons only'}</span></span></button>`;
   };
-  menu.innerHTML = `<div class="mi-title">Attack on ${label(t.id)}</div>${opt(false)}${opt(true)}`;
+  const opts = assaultOptional(u, t) ? opt(false) + opt(true) : opt(assaultOnly(u, t));
+  menu.innerHTML = `<div class="mi-title">Attack on ${label(t.id)}</div>${opts}`;
   menu.hidden = false;
   const r = menu.getBoundingClientRect();
   menu.style.left = `${Math.min(x + 12, innerWidth - r.width - 8)}px`;
@@ -412,7 +459,8 @@ menu.addEventListener('click', (e) => {
   render();
 });
 menu.addEventListener('contextmenu', (e) => e.preventDefault());
-document.addEventListener('mousedown', (e) => { if (!menu.contains(e.target as Node) && e.button === 0) closeMenu(); });
+document.addEventListener('mousedown', (e) => { if (e.button === 0) closeMenuIfOutside(e.target as Node); });
+function closeMenuIfOutside(n: Node) { if (!menu.contains(n)) closeMenu(); }
 wrap.addEventListener('wheel', (e) => {
   e.preventDefault();
   const r = wrap.getBoundingClientRect();
@@ -423,6 +471,67 @@ wrap.addEventListener('wheel', (e) => {
   panY = my - wy * zoom;
   applyPan();
 }, { passive: false });
+
+// ---------- Touch: one finger drags the map, two fingers pinch-zoom, a long press opens the hex menu ----------
+// A tap stays a normal click (the browser sends it), so orders and selection work as with a mouse.
+{
+  let t1: { x: number; y: number; px: number; py: number; hex: string | null; timer: number } | null = null;
+  let pinch: { d: number; zoom: number; wx: number; wy: number } | null = null;
+  let longPressed = false;
+  const pt = (t: Touch) => { const r = wrap.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
+  wrap.addEventListener('touchstart', (e) => {
+    closeMenuIfOutside(e.target as Node);
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      longPressed = false;
+      panMoved = false;
+      const hex = (e.target as Element).getAttribute('data-hex');
+      t1 = {
+        x: t.clientX, y: t.clientY, px: panX, py: panY, hex,
+        timer: window.setTimeout(() => {
+          if (!t1 || panMoved || !t1.hex || replay) return;
+          longPressed = true;
+          navigator.vibrate?.(15);
+          openMenu(t1.hex, t1.x, t1.y);
+        }, 500),
+      };
+    } else if (e.touches.length === 2) {
+      if (t1) clearTimeout(t1.timer);
+      t1 = null;
+      panMoved = true;
+      const a = pt(e.touches[0]), b = pt(e.touches[1]);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom, wx: (mx - panX) / zoom, wy: (my - panY) / zoom };
+    }
+  }, { passive: true });
+  wrap.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (pinch && e.touches.length >= 2) {
+      const a = pt(e.touches[0]), b = pt(e.touches[1]);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      zoom = Math.min(2.5, Math.max(0.3, pinch.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)));
+      panX = mx - pinch.wx * zoom;
+      panY = my - pinch.wy * zoom;
+      applyPan();
+    } else if (t1 && e.touches.length === 1) {
+      const t = e.touches[0];
+      const dx = t.clientX - t1.x, dy = t.clientY - t1.y;
+      if (!panMoved && Math.hypot(dx, dy) > 8) { panMoved = true; clearTimeout(t1.timer); }
+      if (panMoved) { panX = t1.px + dx; panY = t1.py + dy; applyPan(); }
+    }
+  }, { passive: false });
+  const end = (e: TouchEvent) => {
+    if (t1) clearTimeout(t1.timer);
+    if (e.touches.length === 0) {
+      t1 = null;
+      pinch = null;
+      // A drag, pinch or long press must not turn into a click on the map.
+      if (panMoved || longPressed) { e.preventDefault(); setTimeout(() => (panMoved = false), 50); }
+    }
+  };
+  wrap.addEventListener('touchend', end, { passive: false });
+  wrap.addEventListener('touchcancel', end, { passive: false });
+}
 
 svg.addEventListener('mousemove', (e) => {
   const k = (e.target as Element).getAttribute('data-hex');
@@ -613,16 +722,18 @@ function renderLog() {
 
 function renderTopbar() {
   if (!view) return;
-  $('turn').textContent = `· turn ${view.turn}`;
+  $('turn').textContent = isMobile ? `Turn ${view.turn}` : `· turn ${view.turn}`;
   $('slots').innerHTML = slots
     .map((s) => `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''}">${s.name}: ${s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>`)
     .join('');
   const btn = $<HTMLButtonElement>('ready');
   btn.disabled = !mySlot || view.status !== 'orders';
-  btn.textContent = myReady() ? 'Waiting for others… (cancel)' : 'End orders';
+  btn.textContent = myReady() ? (isMobile ? 'Waiting… (cancel)' : 'Waiting for others… (cancel)') : 'End orders';
   btn.classList.toggle('waiting', myReady());
   const sel = selected();
-  $('hint').textContent = !mySlot ? 'All seats are taken: you are a spectator.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
+  $('hint').textContent = isMobile
+    ? (!mySlot ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? 'Tap a hex to move, an enemy to attack. Long press: hex menu' : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
+    : !mySlot ? 'All seats are taken: you are a spectator.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
   const ov = $('overlay');
   ov.hidden = view.status === 'orders';
   if (view.status !== 'orders') ov.innerHTML = `<div class="box"><h1>${view.status === 'won' ? 'Victory!' : 'Defeat'}</h1><button class="primary" id="again">New battle</button></div>`;

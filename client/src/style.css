@@ -138,3 +138,33 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-
 .river { stroke: #3a7fb0; stroke-width: 7; stroke-linecap: round; pointer-events: none; }
 .bridge { stroke: #2a1f14; stroke-width: 12; stroke-linecap: butt; pointer-events: none; }
 .bridge-deck { stroke: #a07a4a; stroke-width: 8; stroke-dasharray: 2 2; stroke-linecap: butt; pointer-events: none; }
+
+/* ---------- Mobile layout (body.mobile, set by device detection in main.ts) ---------- */
+#sheet-tabs { display: none; }
+#map-wrap { touch-action: none; }
+body.mobile { font-size: 15px; height: 100dvh; overflow: hidden; }
+body.mobile #topbar { gap: 8px; padding: 6px 8px; padding-top: max(6px, env(safe-area-inset-top)); }
+body.mobile #topbar .long-title, body.mobile #topbar .long, body.mobile #slots, body.mobile #conn { display: none; }
+body.mobile #topbar .title span { margin-left: 0; }
+body.mobile #topbar button { padding: 8px 12px; }
+body.mobile #restart { font-size: 13px; padding: 8px 8px; }
+body.mobile main { position: relative; }
+body.mobile #hint { right: 12px; }
+body.mobile #side {
+  position: absolute; left: 0; right: 0; bottom: 0; width: auto; z-index: 4;
+  border-left: 0; border-top: 1px solid var(--line); border-radius: 12px 12px 0 0;
+  box-shadow: 0 -6px 20px rgba(0,0,0,.45); max-height: 50%; display: flex; flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom); overflow: hidden;
+}
+body.mobile #sheet-tabs { display: flex; gap: 4px; padding: 6px; flex: none; }
+body.mobile #sheet-tabs button { flex: 1; padding: 9px 4px; border-radius: 8px; background: var(--panel2); }
+body.mobile #sheet-tabs button.active { border-color: var(--gold); color: var(--gold); }
+body.mobile #side .panel[data-tab] { display: none; overflow-y: auto; border-bottom: 0; }
+body.mobile #side .panel.tab-on { display: block; }
+body.mobile #log { max-height: none; }
+body.mobile .unit-row { padding: 10px 8px; }
+body.mobile #toast { bottom: auto; top: 44px; }
+body.mobile #replay-bar { top: 36px; font-size: 12px; }
+body.mobile #hex-menu { min-width: 0; max-width: calc(100vw - 16px); }
+body.mobile #hex-menu button { padding: 11px 12px; }
+body.mobile button.x { line-height: 30px; padding: 0 12px; }

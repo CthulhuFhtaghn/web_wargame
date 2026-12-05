@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createDemoBattle, expectedDamage, hexDistance, hexKey, planMonsterOrders, reachableHexes, resolveTurn,
+  validateOrder, viewFor, pathTo, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
+  type GameState, type Unit,
+} from '../src/index.ts';
+
+const unit = (id: string, type: string, side: Unit['side'], q: number, r: number, hp = 99): Unit => ({
+  id, type, side, owner: side === 'players' ? 'alpha' : null, pos: { q, r }, hp,
+});
+
+/** Small open map for focused rule tests. */
+const openBattle = (units: Unit[]): GameState => {
+  const s = createDemoBattle(42);
+  for (const k of Object.keys(s.map.tiles)) s.map.tiles[k] = 'plain';
+  s.units = units.map((u) => ({ ...u, hp: u.hp === 99 ? ({ infantry: 10, crawlers: 12, hermitTank: 12, antiTank: 6, artillery: 6, recon: 6, mediumTanks: 8 } as Record<string, number>)[u.type] : u.hp }));
+  return s;
+};
+
+describe('combat math matches the design doc', () => {
+  it('worked example: rifles vs Crawlers in forest 1 hex away hit 40%', () => {
+    const crawlers = unit('m', 'crawlers', 'monsters', 0, 0, 12);
+    const p = hitChance(WEAPONS.rifles, crawlers, { distance: 1, targetTerrainCover: 30, targetDefending: false });
+    expect(p).toBeCloseTo(0.4);
+  });
+
+  it('AT gun vs Hermit Tank: save 35%', () => {
+    expect(saveChance(WEAPONS.atGuns, unit('m', 'hermitTank', 'monsters', 0, 0))).toBeCloseTo(0.35);
+  });
+
+  it('damage cap limits big weapons against infantry', () => {
+    expect(damagePerHit(WEAPONS.atGuns, unit('m', 'crawlers', 'monsters', 0, 0))).toBe(1);
+    expect(damagePerHit(WEAPONS.atGuns, unit('m', 'hermitTank', 'monsters', 0, 0))).toBe(3);
+  });
+
+  it('balance table: Infantry -> Crawlers in the open ≈ 7.4, AT -> Hermit Tank ≈ 5.3', () => {
+    const s = openBattle([]);
+    const inf = unit('a', 'infantry', 'players', 0, 0, 10);
+    const crawlers = unit('m', 'crawlers', 'monsters', 1, 0, 12);
+    expect(expectedDamage(inf, crawlers, s.map, false)).toBeCloseTo(7.4, 1);
+    const at = unit('b', 'antiTank', 'players', 0, 0, 6);
+    const hermit = unit('h', 'hermitTank', 'monsters', 1, 0, 12);
+    expect(expectedDamage(at, hermit, s.map, false)).toBeCloseTo(5.3, 1);
+  });
+});
+
+describe('movement', () => {
+  it('respects movement points and terrain costs', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 5, 5)]);
+    const reach = reachableHexes(s.map, s.units, s.units[0]);
+    for (const [k] of reach.cost) {
+      const [q, r] = k.split(',').map(Number);
+      expect(hexDistance({ q, r }, { q: 5, r: 5 })).toBeLessThanOrEqual(3);
+    }
+    s.map.tiles[hexKey({ q: 6, r: 5 })] = 'forest';
+    expect(reachableHexes(s.map, s.units, s.units[0]).cost.get('6,5')).toBe(2);
+  });
+
+  it('zone of control: entering stops the unit, ZOC-to-ZOC steps are forbidden except with Disengage', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 5, 5), unit('m', 'crawlers', 'monsters', 6, 5)]);
+    const reach = reachableHexes(s.map, s.units, s.units[0]);
+    expect(reach.cost.has('7,5')).toBe(false); // behind the enemy
+    expect(pathTo(reach, { q: 6, r: 4 })).toHaveLength(2); // must step out of ZOC first
+    const recon = { ...s.units[0], type: 'recon', hp: 6 };
+    expect(pathTo(reachableHexes(s.map, [recon, s.units[1]], recon), { q: 6, r: 4 })).toHaveLength(1);
+  });
+
+  it('a unit cannot be ordered onto an enemy', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
+    const v = visibleHexes(s.map, s.units, 'players');
+    const res = validateOrder(s.map, s.units, v, s.units[0], { kind: 'move', path: [{ q: 3, r: 5 }] });
+    expect(res.ok).toBe(false);
+  });
+
+  it('two units moving into the same hex: one gets there, the other is blocked', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('b', 'infantry', 'players', 4, 5)]);
+    s.orders = { a: { kind: 'move', path: [{ q: 3, r: 5 }] }, b: { kind: 'move', path: [{ q: 3, r: 5 }] } };
+    const { state, events } = resolveTurn(s);
+    const positions = state.units.map((u) => hexKey(u.pos));
+    expect(positions.filter((p) => p === '3,5')).toHaveLength(1);
+    expect(events.some((e) => e.type === 'moveBlocked')).toBe(true);
+  });
+});
+
+describe('turn resolution', () => {
+  it('is deterministic for the same seed', () => {
+    const s = createDemoBattle(7);
+    s.orders = planMonsterOrders(s);
+    expect(resolveTurn(s)).toEqual(resolveTurn(s));
+  });
+
+  it('does not mutate the input state', () => {
+    const s = createDemoBattle(7);
+    const copy = structuredClone(s);
+    s.orders = planMonsterOrders(s);
+    resolveTurn(s);
+    expect(s.units).toEqual(copy.units);
+  });
+
+  it('attack deals damage and the target fires back', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
+    s.orders = { a: { kind: 'attack', targetId: 'm' } };
+    const { state, events } = resolveTurn(s);
+    expect(events.filter((e) => e.type === 'attack')).toHaveLength(2);
+    expect(state.units.find((u) => u.id === 'm')!.hp).toBeLessThan(12);
+  });
+
+  it('artillery fires at range and gets no return fire', () => {
+    const s = openBattle([unit('a', 'artillery', 'players', 2, 5), unit('r', 'recon', 'players', 4, 5), unit('m', 'crawlers', 'monsters', 6, 5)]);
+    s.orders = { a: { kind: 'attack', targetId: 'm' } };
+    const { events } = resolveTurn(s);
+    const attacks = events.filter((e) => e.type === 'attack');
+    expect(attacks).toHaveLength(1);
+  });
+
+  it('players win when all monsters are destroyed', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5, 1)]);
+    let st = s;
+    for (let i = 0; i < 20 && st.status === 'orders'; i++) {
+      st = { ...st, orders: { a: { kind: 'attack', targetId: 'm' } } };
+      st = resolveTurn(st).state;
+    }
+    expect(st.status).toBe('won');
+  });
+});
+
+describe('fog of war', () => {
+  it('hides enemies outside vision and enemy orders', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 0, 0), unit('m', 'crawlers', 'monsters', 10, 5)]);
+    s.orders = planMonsterOrders(s);
+    const view = viewFor(s, 'players');
+    expect(view.units.map((u) => u.id)).toEqual(['a']);
+    expect(view.orders).toEqual({});
+  });
+});
+
+describe('monster AI', () => {
+  it('moves toward players and attacks when in range', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 9, 5), unit('n', 'crawlers', 'monsters', 3, 5)]);
+    const orders = planMonsterOrders(s);
+    expect(orders.n).toEqual({ kind: 'attack', targetId: 'a' });
+    expect(orders.m.kind).toBe('move');
+  });
+});

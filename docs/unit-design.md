@@ -49,13 +49,13 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 
 | Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | Special abilities |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Infantry Battalion | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2; Mortars ×1 | — |
+| Infantry Battalion | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2 | — |
 | Motorized Infantry | 9 | 3 | Wheeled | Soft | 15 | 1 | 1 | Rifles ×6; Machine guns ×3 | — |
 | Light Tanks | 8 | 4 | Tracked | Armored 40 | 15 | 8 | 2 | Light guns ×3; Coaxial MGs ×3 | Breakthrough |
 | Medium Tanks | 8 | 3 | Tracked | Armored 60 | 10 | 8 | 1 | Main guns ×2; Coaxial MGs ×3 | Breakthrough |
 | Recon Battalion | 6 | 5 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage |
 | Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | — |
-| Field Artillery | 6 | 1 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire |
+| Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire |
 
 ### Player weapon profiles
 
@@ -66,11 +66,10 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | Machine guns | 40 | 10 | 1 | 1 | Infantry, Motorized Infantry |
 | Armored-car MGs | 35 | 10 | 1 | 1 | Recon |
 | Coaxial MGs | 35 | 10 | 1 | 1 | Light Tanks, Medium Tanks |
-| Mortars | 25 | 10 | 2 | 2 | Infantry |
 | Light guns | 40 | 25 | 1 | 1 | Light Tanks |
 | Main guns | 45 | 40 | 2 | 2 | Medium Tanks |
 | AT guns | 45 | 55 | 3 | 2 | Anti-Tank |
-| Howitzers | 35 | 30 | 2 | 2–4 | Field Artillery |
+| Howitzers | 35 | 30 | 2 | 2–8 | Field Artillery |
 
 ## Monster units
 
@@ -110,7 +109,7 @@ These are first-pass numbers; expected damage per turn below is the main thing t
 
 | Attacker → target | Expected damage per turn | Target HP |
 | --- | --- | --- |
-| Infantry → Crawlers, open | 7.4 | 12 |
+| Infantry → Crawlers, open | 6.8 | 12 |
 | Crawlers → Infantry, forest | 2.7 | 10 |
 | Infantry → Carapace Crawlers, open | 1.5 | 10 |
 | Anti-Tank → Crawlers, open | 2.3 | 12 |

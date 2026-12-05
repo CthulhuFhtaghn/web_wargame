@@ -33,11 +33,11 @@ describe('combat math matches the design doc', () => {
     expect(damagePerHit(WEAPONS.atGuns, unit('m', 'hermitTank', 'monsters', 0, 0))).toBe(3);
   });
 
-  it('balance table: Infantry -> Crawlers in the open ≈ 7.4, AT -> Hermit Tank ≈ 5.3', () => {
+  it('balance table: Infantry -> Crawlers in the open ≈ 6.8, AT -> Hermit Tank ≈ 5.3', () => {
     const s = openBattle([]);
     const inf = unit('a', 'infantry', 'players', 0, 0, 10);
     const crawlers = unit('m', 'crawlers', 'monsters', 1, 0, 12);
-    expect(expectedDamage(inf, crawlers, s.map, false)).toBeCloseTo(7.4, 1);
+    expect(expectedDamage(inf, crawlers, s.map, false)).toBeCloseTo(6.8, 1);
     const at = unit('b', 'antiTank', 'players', 0, 0, 6);
     const hermit = unit('h', 'hermitTank', 'monsters', 1, 0, 12);
     expect(expectedDamage(at, hermit, s.map, false)).toBeCloseTo(5.3, 1);

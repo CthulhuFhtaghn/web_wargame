@@ -104,3 +104,6 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 #hex-menu .mi-kind { font-size: 11px; color: var(--muted); width: 36px; flex: none; }
 #hex-menu button.enemy .mi-kind { color: #f08a86; }
 #hex-menu button.own .mi-kind { color: #8fb8ef; }
+.order-line { display: flex; align-items: center; gap: 6px; }
+.order-line b { flex: 1; }
+button.x { padding: 0 8px; line-height: 22px; font-size: 12px; }

@@ -180,8 +180,6 @@ export type OrderCheck = { ok: true; order: Order } | { ok: false; error: string
 export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<string>, unit: Unit, order: Order): OrderCheck => {
   if (unit.hp <= 0) return { ok: false, error: 'Юнит уничтожен' };
   switch (order.kind) {
-    case 'defend':
-      return { ok: true, order: { kind: 'defend' } };
     case 'move': {
       const dest = order.path[order.path.length - 1];
       if (!dest) return { ok: false, error: 'Пустой путь' };

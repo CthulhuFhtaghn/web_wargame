@@ -216,7 +216,7 @@ function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0) {
   s += `<g transform="translate(0,-6)">${symbolSvg(t.symbol)}</g>`;
   s += `<text class="lbl" y="11">${t.short}</text>`;
   s += `<rect x="-20" y="12.5" width="40" height="3" fill="#3a1d1d"/><rect x="-20" y="12.5" width="${(40 * hpFrac).toFixed(1)}" height="3" fill="${hpColor}"/>`;
-  if (order?.kind === 'defend') s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
+  if (!order && u.side === view!.side) s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
   else if (order) s += '<circle class="order-badge" cx="18" cy="-15" r="4"/>';
   return s + '</g>';
 }
@@ -348,15 +348,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeMenu(); selectUnit(null); render(); }
   const sel = selected();
   if (sel && mine(sel) && canIssue()) {
-    if (e.key === 'd' || e.key === 'в') issue(sel, { kind: 'defend' });
     if (e.key === 'Backspace' || e.key === 'Delete') issue(sel, null);
   }
 });
 
 // ---------- Side panels ----------
 function orderText(o: Order | undefined): string {
-  if (!o) return 'нет приказа';
-  if (o.kind === 'defend') return 'оборона';
+  if (!o) return 'оборона';
   if (o.kind === 'move') return `движение на ${o.path.length} гекс.`;
   return `атака: ${label(o.targetId)}`;
 }
@@ -412,13 +410,10 @@ function renderUnitPanel() {
     ${t.abilities.map((a) => `<span class="abil">${abilityRu[a]}</span>`).join('')}`;
 
   if (own) {
-    html += `<div class="order-line">Приказ: <b>${orderText(view.orders[u.id])}</b></div>`;
+    const o = view.orders[u.id];
+    const cancel = o && mine(u) && canIssue() ? ' <button class="x" data-act="clear" title="Отменить приказ (Del), юнит останется в обороне">✕</button>' : '';
+    html += `<div class="order-line">Приказ: <b>${orderText(o)}</b>${cancel}</div>`;
     if (mine(u)) {
-      const can = canIssue();
-      html += `<div class="actions">
-        <button data-act="defend" ${can ? '' : 'disabled'} class="${view.orders[u.id]?.kind === 'defend' ? 'active' : ''}">Оборона (D)</button>
-        <button data-act="clear" ${can && view.orders[u.id] ? '' : 'disabled'}>Отменить приказ</button>
-      </div>`;
       // Attack preview when hovering an enemy
       const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;
       if (hovered && hovered.side !== u.side) {
@@ -430,7 +425,6 @@ function renderUnitPanel() {
     }
   }
   el.innerHTML = html;
-  el.querySelector('[data-act=defend]')?.addEventListener('click', () => issue(u, { kind: 'defend' }));
   el.querySelector('[data-act=clear]')?.addEventListener('click', () => issue(u, null));
 }
 
@@ -443,7 +437,7 @@ function renderUnitList() {
       const t = unitType(u);
       return `<div class="unit-row ${u.id === selectedId ? 'sel' : ''} ${mine(u) ? '' : 'locked'}" data-id="${u.id}">
         <span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${t.hp}</span>
-        <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : '—'}</span></div>`;
+        <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : 'оборона'}</span></div>`;
     })
     .join('');
   $('unit-list').querySelectorAll<HTMLElement>('.unit-row').forEach((row) =>
@@ -480,7 +474,7 @@ function renderTopbar() {
   btn.textContent = myReady() ? 'Ждём остальных… (отменить)' : 'Завершить приказы';
   btn.classList.toggle('waiting', myReady());
   const sel = selected();
-  $('hint').textContent = !mySlot ? 'Все места заняты: вы наблюдатель.' : myReady() ? 'Приказы отправлены. Ход выполнится, когда все будут готовы.' : sel && mine(sel) ? 'ЛКМ по гексу — движение, по врагу — атака, D — оборона, Esc — снять выбор. ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб' : 'ЛКМ — выбрать, ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб';
+  $('hint').textContent = !mySlot ? 'Все места заняты: вы наблюдатель.' : myReady() ? 'Приказы отправлены. Ход выполнится, когда все будут готовы.' : sel && mine(sel) ? 'ЛКМ по гексу — движение, по врагу — атака, без приказа юнит в обороне, Del — отменить приказ, Esc — снять выбор. ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб' : 'ЛКМ — выбрать, ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб';
   const ov = $('overlay');
   ov.hidden = view.status === 'orders';
   if (view.status !== 'orders') ov.innerHTML = `<div class="box"><h1>${view.status === 'won' ? 'Победа!' : 'Поражение'}</h1><button class="primary" id="again">Новый бой</button></div>`;

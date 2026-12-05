@@ -3,8 +3,8 @@ import type { Side, Terrain } from './data.ts';
 
 export type Order =
   | { kind: 'move'; path: Hex[] } // path excludes the start hex
-  | { kind: 'attack'; targetId: string }
-  | { kind: 'defend' };
+  | { kind: 'attack'; targetId: string };
+// No order = defence (+DEFEND_BONUS to resistance).
 
 export interface Unit {
   id: string;

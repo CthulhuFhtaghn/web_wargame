@@ -66,7 +66,8 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     players: visibleHexes(state.map, alive(), 'players'),
     monsters: visibleHexes(state.map, alive(), 'monsters'),
   };
-  const defending = (u: Unit) => orderOf(u)?.kind === 'defend';
+  // A unit without an order holds its ground: it is in defence.
+  const defending = (u: Unit) => !orderOf(u);
 
   const fire = (attacker: Unit, target: Unit, returnFire: boolean) => {
     const a = snapshot(attacker);

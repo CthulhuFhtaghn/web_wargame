@@ -1,6 +1,6 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
-  reachableHexes, stackLimit, unitType, validateOrder, weaponsInRange,
+  reachableHexes, stackLimit, unitType, MOVE_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -12,6 +12,10 @@ let slots: SlotStatus[] = [];
 let mySlot: string | null = null;
 let lastTurn: TurnEvent[] | null = null;
 let selectedId: string | null = null;
+/** A selected hex (terrain info); mutually exclusive with selectedId. */
+let selectedHex: string | null = null;
+const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; };
+const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; };
 let hoverKey: string | null = null;
 let panX = 0, panY = 0, zoom = 1;
 let panMoved = false;
@@ -50,7 +54,7 @@ function onServerMessage(m: ServerMessage) {
       slots = m.slots;
       lastTurn = m.lastTurn;
       for (const u of view.units) knownUnits.set(u.id, u);
-      if (selectedId && !view.units.some((u) => u.id === selectedId)) selectedId = null;
+      if (selectedId && !view.units.some((u) => u.id === selectedId)) selectUnit(null);
       render();
       break;
     case 'error':
@@ -90,6 +94,7 @@ function issue(unit: Unit, order: Order | null) {
     if (!check.ok) return toast(check.error);
     order = check.order;
     view.orders[unit.id] = order; // optimistic; the server echoes the real state
+    selectUnit(null); // order given: drop the selection
   } else delete view.orders[unit.id];
   link.send({ t: 'order', unitId: unit.id, order });
   render();
@@ -139,6 +144,7 @@ function renderMap() {
     if (terrain === 'hills') html += hillsDeco(hex);
     if (!visible.has(k)) html += `<polygon class="fog" points="${hexCorners(hex)}"/>`;
     if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
+    if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
   }
 
   // Trails of last turn's movement
@@ -244,11 +250,15 @@ svg.addEventListener('click', (e) => {
     }
     if (k !== hexKey(sel.pos) && reachFor(sel).cost.has(k)) return issue(sel, { kind: 'move', path: [parseHexKey(k)] });
   }
-  if (!here.length) selectedId = null;
+  // No order possible here: select something in this hex instead.
+  // Repeated clicks cycle through the hex's units and then the hex itself; a click on the selected empty hex clears it.
+  if (!here.length) selectHex(selectedHex === k ? null : k);
+  else if (selectedHex === k) selectUnit(here.find(mine)?.id ?? here[here.length - 1].id);
   else {
     const i = here.findIndex((u) => u.id === selectedId);
-    // Prefer own units when clicking a fresh hex; clicking the selected unit's hex cycles the stack.
-    selectedId = i >= 0 ? here[(i + 1) % here.length].id : (here.find(mine) ?? here[here.length - 1]).id;
+    if (i < 0) selectUnit((here.find(mine) ?? here[here.length - 1]).id);
+    else if (i === here.length - 1) selectHex(k);
+    else selectUnit(here[i + 1].id);
   }
   render();
 });
@@ -258,12 +268,13 @@ const wrap = $('map-wrap');
 function applyPan() {
   svg.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
 }
-let drag: { x: number; y: number; px: number; py: number } | null = null;
+let drag: { x: number; y: number; px: number; py: number; hex: string | null } | null = null;
 wrap.addEventListener('contextmenu', (e) => e.preventDefault());
 wrap.addEventListener('mousedown', (e) => {
   if (e.button !== 2) return;
   e.preventDefault();
-  drag = { x: e.clientX, y: e.clientY, px: panX, py: panY };
+  closeMenu();
+  drag = { x: e.clientX, y: e.clientY, px: panX, py: panY, hex: (e.target as Element).getAttribute('data-hex') };
   panMoved = false;
 });
 window.addEventListener('mousemove', (e) => {
@@ -276,10 +287,43 @@ window.addEventListener('mousemove', (e) => {
 });
 window.addEventListener('mouseup', (e) => {
   if (e.button !== 2 || !drag) return;
+  // A right click without dragging opens the hex menu.
+  if (!panMoved && drag.hex) openMenu(drag.hex, e.clientX, e.clientY);
   drag = null;
   wrap.classList.remove('panning');
   setTimeout(() => (panMoved = false));
 });
+
+// ---------- Right-click menu: everything in a hex ----------
+const TERRAIN_RU: Record<string, string> = { plain: 'равнина', forest: 'лес', hills: 'холмы', water: 'вода' };
+const menu = document.createElement('div');
+menu.id = 'hex-menu';
+menu.hidden = true;
+document.body.appendChild(menu);
+function closeMenu() { menu.hidden = true; }
+function openMenu(k: string, x: number, y: number) {
+  if (!view) return;
+  const here = unitsAt(k);
+  const items = [
+    `<button data-hex="${k}"><span class="mi-kind">Гекс</span>${TERRAIN_RU[view.map.tiles[k]]}</button>`,
+    ...here.map((u) => `<button data-unit="${u.id}" class="${u.side === view!.side ? 'own' : 'enemy'}"><span class="mi-kind">${u.side === view!.side ? 'Свой' : 'Враг'}</span>${label(u.id)} <span class="muted">${u.hp}/${unitType(u).hp}</span></button>`),
+  ];
+  menu.innerHTML = items.join('');
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
+  menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
+}
+menu.addEventListener('click', (e) => {
+  const b = (e.target as Element).closest('button');
+  if (!b) return;
+  if (b.dataset.unit) selectUnit(b.dataset.unit);
+  else if (b.dataset.hex) selectHex(b.dataset.hex);
+  closeMenu();
+  render();
+});
+menu.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('mousedown', (e) => { if (!menu.contains(e.target as Node) && e.button === 0) closeMenu(); });
 wrap.addEventListener('wheel', (e) => {
   e.preventDefault();
   const r = wrap.getBoundingClientRect();
@@ -301,7 +345,7 @@ svg.addEventListener('mousemove', (e) => {
 svg.addEventListener('mouseleave', () => { hoverKey = null; renderMap(); renderUnitPanel(); });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { selectedId = null; render(); }
+  if (e.key === 'Escape') { closeMenu(); selectUnit(null); render(); }
   const sel = selected();
   if (sel && mine(sel) && canIssue()) {
     if (e.key === 'd' || e.key === 'в') issue(sel, { kind: 'defend' });
@@ -317,9 +361,30 @@ function orderText(o: Order | undefined): string {
   return `атака: ${label(o.targetId)}`;
 }
 
+function renderHexPanel(el: HTMLElement, k: string) {
+  const terrain = view!.map.tiles[k];
+  const h = parseHexKey(k);
+  const here = unitsAt(k);
+  const seen = view!.visible.includes(k);
+  const cost = (n: number) => (Number.isFinite(n) ? String(n) : '—');
+  el.innerHTML = `<h3>Гекс</h3>
+    <h2>${TERRAIN_RU[terrain][0].toUpperCase() + TERRAIN_RU[terrain].slice(1)}</h2>
+    <div class="muted">Координаты ${h.q}, ${h.r} · ${seen ? 'в зоне видимости' : 'не виден, противник может быть скрыт'}</div>
+    <div class="stats">
+      <div class="stat"><b>+${TERRAIN_COVER[terrain]}</b><span>укрытие</span></div>
+      <div class="stat"><b>${STACK_LIMIT[terrain]}</b><span>вместимость</span></div>
+      <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>своих в гексе</span></div>
+    </div>
+    <table class="weapons"><tr><th>Стоимость входа</th><th>пеший</th><th>колёсный</th><th>гусеничный</th></tr>
+      <tr><td>очки движения</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
+    ${here.length ? '<h3 style="margin-top:10px">Юниты</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
+  el.querySelectorAll<HTMLElement>('.unit-row').forEach((row) => row.addEventListener('click', () => { selectUnit(row.dataset.id!); render(); }));
+}
+
 function renderUnitPanel() {
   const el = $('unit-panel');
   const u = selected();
+  if (selectedHex && view) return renderHexPanel(el, selectedHex);
   if (!u || !view) {
     el.innerHTML = '<h3>Батальон</h3><div class="muted">Выберите свой батальон на карте. Кликните по подсвеченному гексу, чтобы двигаться, или по врагу в красном кольце, чтобы атаковать.</div>';
     return;
@@ -382,7 +447,7 @@ function renderUnitList() {
     })
     .join('');
   $('unit-list').querySelectorAll<HTMLElement>('.unit-row').forEach((row) =>
-    row.addEventListener('click', () => { selectedId = row.dataset.id!; render(); }),
+    row.addEventListener('click', () => { selectUnit(row.dataset.id!); render(); }),
   );
 }
 
@@ -415,7 +480,7 @@ function renderTopbar() {
   btn.textContent = myReady() ? 'Ждём остальных… (отменить)' : 'Завершить приказы';
   btn.classList.toggle('waiting', myReady());
   const sel = selected();
-  $('hint').textContent = !mySlot ? 'Все места заняты: вы наблюдатель.' : myReady() ? 'Приказы отправлены. Ход выполнится, когда все будут готовы.' : sel && mine(sel) ? 'ЛКМ по гексу — движение, по врагу — атака, D — оборона, Esc — снять выбор. ПКМ — тащить карту, колесо — масштаб' : 'ПКМ — тащить карту, колесо — масштаб';
+  $('hint').textContent = !mySlot ? 'Все места заняты: вы наблюдатель.' : myReady() ? 'Приказы отправлены. Ход выполнится, когда все будут готовы.' : sel && mine(sel) ? 'ЛКМ по гексу — движение, по врагу — атака, D — оборона, Esc — снять выбор. ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб' : 'ЛКМ — выбрать, ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб';
   const ov = $('overlay');
   ov.hidden = view.status === 'orders';
   if (view.status !== 'orders') ov.innerHTML = `<div class="box"><h1>${view.status === 'won' ? 'Победа!' : 'Поражение'}</h1><button class="primary" id="again">Новый бой</button></div>`;

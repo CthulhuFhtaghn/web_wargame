@@ -28,7 +28,13 @@ Terrain cover: forest +30, hills +20, open 0.
 
 - Defend order: +15 while the unit holds a defend order.
 - Range penalty: +10 per hex beyond the first, the same for every weapon.
-- River penalty: +20 when the shooter is in the adjacent hex across a river edge without a bridge. Fire from 2+ hexes is not affected.
+- River penalty: +20 when the target is **assaulted** across a river edge without a bridge. Ordinary fire is never affected.
+
+**Assault.** An attack on an adjacent target can be declared as an assault (an extra option of the attack order). Units with melee weapons (Crawlers, Hermit Tank) always assault.
+- Melee weapons (marked *Melee*) are used only in an assault, never for ordinary fire or ordinary return fire.
+- The defender fires first, with all its weapons that reach (melee included), against every assault on it. The assaulter suffers that damage, and only then attacks with what is left (weapon counts shrink with the lost HP).
+- The assaulter rerolls each miss once: P_hit(assault) = 1 − (1 − P_hit)².
+- At the end of the turn a surviving assaulter takes the target hex if no enemy is left there and it can step in (free stack slot; vehicles cannot step over an unbridged river). Zone of control does not stop this advance.
 
 **Armor save.** Armor works like a tabletop armor save: it gives the target a chance to ignore a hit, and penetration lowers that chance. After a hit, roll d100; if the roll is at or below the save, the hit is ignored.
 
@@ -88,7 +94,7 @@ Monsters have few types and mostly short-range attacks, so the AI only needs to 
 
 | Weapon | Accuracy | Penetration | Damage | Range (hexes) | Used by |
 | --- | --- | --- | --- | --- | --- |
-| Claws | 25 | 0 | 1 | 1 | Crawlers, Hermit Tank |
+| Claws (Melee) | 25 | 0 | 1 | 1 | Crawlers, Hermit Tank |
 | Mandibles | 35 | 20 | 1 | 1 | Carapace Crawlers |
 | Heavy cannon | 60 | 70 | 4 | 1 | Hermit Tank |
 

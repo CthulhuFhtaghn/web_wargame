@@ -14,6 +14,8 @@ export interface WeaponProfile {
   damage: number;
   minRange: number;
   maxRange: number;
+  /** Melee weapons are used only in an assault (and when returning fire against one). */
+  melee?: boolean;
 }
 
 export interface UnitType {
@@ -35,8 +37,8 @@ export interface UnitType {
   abilities: Ability[];
 }
 
-const w = (id: string, name: string, accuracy: number, penetration: number, damage: number, maxRange: number, minRange = 1): WeaponProfile => ({
-  id, name, accuracy, penetration, damage, minRange, maxRange,
+const w = (id: string, name: string, accuracy: number, penetration: number, damage: number, maxRange: number, minRange = 1, melee = false): WeaponProfile => ({
+  id, name, accuracy, penetration, damage, minRange, maxRange, ...(melee ? { melee } : {}),
 });
 
 export const WEAPONS: Record<string, WeaponProfile> = Object.fromEntries(
@@ -52,7 +54,7 @@ export const WEAPONS: Record<string, WeaponProfile> = Object.fromEntries(
     w('atGuns', 'AT guns', 45, 55, 3, 2),
     w('howitzers', 'Howitzers', 35, 30, 2, 8, 2),
     // Monster weapons
-    w('claws', 'Claws', 25, 0, 1, 1),
+    w('claws', 'Claws', 25, 0, 1, 1, 1, true),
     w('mandibles', 'Mandibles', 35, 20, 1, 1),
     w('heavyCannon', 'Heavy cannon', 60, 70, 4, 1),
   ].map((x) => [x.id, x]),
@@ -115,6 +117,6 @@ export const STACK_LIMIT: Record<Terrain, number> = { plain: 3, forest: 2, hills
 export const DEFEND_BONUS = 15;
 /** Extra MP to cross a river edge without a bridge. */
 export const RIVER_CROSSING_COST = 1;
-/** Added to the target's resistance when it is shot at from the adjacent hex across a river (no bridge). */
+/** Added to the target's resistance when it is assaulted across a river (no bridge). */
 export const RIVER_ASSAULT_PENALTY = 20;
 export const RANGE_PENALTY_PER_HEX = 10;

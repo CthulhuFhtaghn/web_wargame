@@ -1,5 +1,5 @@
 import { hexDistance, hexKey, parseHexKey } from './hex.ts';
-import { expectedDamage, pathTo, reachableHexes, weaponsInRange } from './rules.ts';
+import { canAttack, expectedDamage, mustAssault, pathTo, reachableHexes } from './rules.ts';
 import type { GameState, Order } from './types.ts';
 
 /**
@@ -16,10 +16,12 @@ export const planMonsterOrders = (state: GameState): Record<string, Order> => {
   const claimed = new Set<string>();
 
   for (const m of monsters) {
-    const inRange = targets.filter((t) => weaponsInRange(m, hexDistance(m.pos, t.pos)).length > 0);
+    const inRange = targets.filter((t) => canAttack(m, t));
     if (inRange.length) {
-      inRange.sort((a, b) => expectedDamage(m, b, state.map, false) - expectedDamage(m, a, state.map, false));
-      orders[m.id] = { kind: 'attack', targetId: inRange[0].id };
+      // Crawlers and the Hermit Tank (melee weapons) always assault.
+      const assault = mustAssault(m);
+      inRange.sort((a, b) => expectedDamage(m, b, state.map, false, assault) - expectedDamage(m, a, state.map, false, assault));
+      orders[m.id] = assault ? { kind: 'attack', targetId: inRange[0].id, assault: true } : { kind: 'attack', targetId: inRange[0].id };
       continue;
     }
     const nearestDist = (h: { q: number; r: number }) => Math.min(...targets.map((t) => hexDistance(h, t.pos)));

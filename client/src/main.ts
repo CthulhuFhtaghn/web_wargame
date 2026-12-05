@@ -1,6 +1,7 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
+  canAttack, hasAbility, mustAssault,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -92,8 +93,23 @@ const reachFor = (u: Unit): Reachable => {
   if (reachCache?.id !== u.id || reachCache.turn !== view.turn) reachCache = { id: u.id, turn: view.turn, r: reachableHexes(view.map, view.units, u) };
   return reachCache.r;
 };
-const targetsFor = (u: Unit) =>
-  view!.units.filter((t) => t.side !== u.side && weaponsInRange(u, hexDistance(u.pos, t.pos)).length > 0);
+const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && canAttack(u, t));
+/** Assault is the only way to attack: melee units, or a target reachable only by melee weapons. */
+const assaultOnly = (u: Unit, t: Unit) => mustAssault(u) || weaponsInRange(u, hexDistance(u.pos, t.pos)).length === 0;
+/** Both fire and assault are possible: the order gets an "Assault" option. */
+const assaultOptional = (u: Unit, t: Unit) => hexDistance(u.pos, t.pos) === 1 && !assaultOnly(u, t);
+const attackOrder = (targetId: string, assault: boolean): Order => (assault ? { kind: 'attack', targetId, assault: true } : { kind: 'attack', targetId });
+
+/** Expected outcome of an attack, as a range: the low end if the target defends (no order), the high end if it does not. */
+function attackForecast(u: Unit, t: Unit, assault: boolean) {
+  const m = view!.map;
+  const dealt = [expectedDamage(u, t, m, true, assault), expectedDamage(u, t, m, false, assault)];
+  // Return fire: an assault always draws it (melee weapons included); ordinary fire only if the target can shoot back.
+  const noRet = hasAbility(u, 'noReturnFire') || hasAbility(t, 'noReturnFire');
+  const taken = noRet ? 0 : assault ? expectedDamage(t, u, m, false, false, true) : expectedDamage(t, u, m, false);
+  const rng = ([a, b]: number[]) => (Math.abs(a - b) < 0.05 ? b.toFixed(1) : `${a.toFixed(1)}–${b.toFixed(1)}`);
+  return { dealt: rng(dealt), taken: taken.toFixed(1), returnNote: assault ? 'before your attack' : 'at the same time' };
+}
 
 function issue(unit: Unit, order: Order | null) {
   if (!view) return;
@@ -169,7 +185,7 @@ function renderMap() {
     if (order.kind === 'move') html += polyline([u.pos, ...order.path], 'order-move', 'arrow-move');
     if (order.kind === 'attack') {
       const t = unitById(order.targetId);
-      if (t) html += polyline([u.pos, t.pos], 'order-attack', 'arrow-attack', true);
+      if (t) html += polyline([u.pos, t.pos], order.assault ? 'order-attack order-assault' : 'order-attack', 'arrow-attack', true);
     }
   }
 
@@ -277,11 +293,16 @@ svg.addEventListener('click', (e) => {
   const sel = selected();
 
   if (sel && mine(sel) && canIssue()) {
-    const enemies = here.filter((u) => u.side !== sel.side && weaponsInRange(sel, hexDistance(sel.pos, u.pos)).length);
+    const enemies = here.filter((u) => u.side !== sel.side && canAttack(sel, u));
     if (enemies.length) {
       // In an enemy stack, aim at the target we expect to hurt most.
-      enemies.sort((a, b) => expectedDamage(sel, b, view!.map, false) - expectedDamage(sel, a, view!.map, false));
-      return issue(sel, { kind: 'attack', targetId: enemies[0].id });
+      const dmg = (t: Unit) => expectedDamage(sel, t, view!.map, false, assaultOnly(sel, t));
+      enemies.sort((a, b) => dmg(b) - dmg(a));
+      const t = enemies[0];
+      issue(sel, attackOrder(t.id, assaultOnly(sel, t)));
+      // After declaring the attack, offer its extra parameters (fire or assault).
+      if (assaultOptional(sel, t)) openAttackOptions(sel, t, e.clientX, e.clientY);
+      return;
     }
     if (k !== hexKey(sel.pos) && reachFor(sel).cost.has(k)) return issue(sel, { kind: 'move', path: [parseHexKey(k)] });
   }
@@ -352,10 +373,40 @@ function openMenu(k: string, x: number, y: number) {
   menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
 }
+/** Extra parameters of a just-declared attack: plain fire or assault. */
+function openAttackOptions(u: Unit, t: Unit, x: number, y: number) {
+  const cur = view!.orders[u.id];
+  const isAssault = cur?.kind === 'attack' && !!cur.assault;
+  const opt = (assault: boolean) => {
+    const f = attackForecast(u, t, assault);
+    return `<button data-attack="${assault ? 'assault' : 'fire'}" data-unit-id="${u.id}" class="${isAssault === assault ? 'cur' : ''}">
+      <span class="mi-kind">${isAssault === assault ? '●' : '○'}</span>
+      <span><b>${assault ? 'Assault' : 'Fire'}</b> <span class="muted">deal ≈${f.dealt}, take ≈${f.taken} ${f.returnNote}</span><br>
+      <span class="muted mi-note">${assault ? 'Melee weapons join, misses are rerolled once; takes the hex if it is cleared' : 'Ranged weapons only'}</span></span></button>`;
+  };
+  menu.innerHTML = `<div class="mi-title">Attack on ${label(t.id)}</div>${opt(false)}${opt(true)}`;
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x + 12, innerWidth - r.width - 8)}px`;
+  menu.style.top = `${Math.min(y + 12, innerHeight - r.height - 8)}px`;
+}
+
+function setAssault(u: Unit, assault: boolean) {
+  const o = view?.orders[u.id];
+  if (o?.kind !== 'attack') return;
+  const keep = selectedId;
+  issue(u, attackOrder(o.targetId, assault));
+  if (keep === u.id) selectUnit(u.id); // toggled from the unit panel: keep the unit selected
+  render();
+}
+
 menu.addEventListener('click', (e) => {
   const b = (e.target as Element).closest('button');
   if (!b) return;
-  if (b.dataset.unit) selectUnit(b.dataset.unit);
+  if (b.dataset.attack) {
+    const u = unitById(b.dataset.unitId!);
+    if (u) setAssault(u, b.dataset.attack === 'assault');
+  } else if (b.dataset.unit) selectUnit(b.dataset.unit);
   else if (b.dataset.hex) selectHex(b.dataset.hex);
   closeMenu();
   render();
@@ -401,12 +452,13 @@ function historyLine(id: string, e: TurnEvent): string | null {
     case 'move': return e.unitId === id ? `moved ${e.path.length} hex${e.path.length === 1 ? '' : 'es'}` : null;
     case 'moveBlocked': return e.unitId === id ? `<span class="muted">stopped: ${BLOCK_TEXT[e.reason]}</span>` : null;
     case 'destroyed': return e.unitId === id ? '<b class="bad">destroyed</b>' : null;
+    case 'advance': return e.unitId === id ? 'advanced into the captured hex' : null;
     case 'attackFailed': return e.attackerId === id ? `<span class="muted">attack on ${label(e.targetId)} failed: ${FAIL_TEXT[e.reason]}</span>` : null;
     case 'attack':
       if (e.attackerId === id)
-        return `<span class="good">${e.returnFire ? 'return fire at' : 'attacked'} ${label(e.targetId)}: dealt <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} hits, ${e.saved} saved)</span>`;
+        return `<span class="good">${e.returnFire ? 'return fire at' : e.assault ? 'assaulted' : 'attacked'} ${label(e.targetId)}: dealt <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} hits${e.rerolled ? `, ${e.rerolled} rerolled` : ''}, ${e.saved} saved)</span>`;
       if (e.targetId === id)
-        return `<span class="bad">took <b>${e.damage}</b> damage from ${label(e.attackerId)}${e.returnFire ? ' (return fire)' : ''}</span>`;
+        return `<span class="bad">took <b>${e.damage}</b> damage from ${label(e.attackerId)}${e.returnFire ? ' (return fire)' : e.assault ? ' (assault)' : ''}</span>`;
       return null;
   }
 }
@@ -428,7 +480,7 @@ function unitHistoryHtml(id: string): string {
 function orderText(o: Order | undefined): string {
   if (!o) return 'defend';
   if (o.kind === 'move') return `move ${o.path.length} hex${o.path.length === 1 ? '' : 'es'}`;
-  return `attack: ${label(o.targetId)}`;
+  return `${o.assault ? 'assault' : 'attack'}: ${label(o.targetId)}`;
 }
 
 function riverNote(k: string) {
@@ -436,7 +488,7 @@ function riverNote(k: string) {
   const mine = (e: string) => e.split('|').includes(k);
   const r = m.rivers.filter(mine).length, b = m.bridges.filter(mine).length;
   if (!r) return '';
-  return `<div class="muted" style="margin-bottom:6px">River on ${r} edge${r > 1 ? 's' : ''}${b ? `, ${b} bridge${b > 1 ? 's' : ''}` : ''}. Crossing costs +${RIVER_CROSSING_COST} MP, vehicles only by bridge; close fire across it gets +${RIVER_ASSAULT_PENALTY} to the target's resistance.</div>`;
+  return `<div class="muted" style="margin-bottom:6px">River on ${r} edge${r > 1 ? 's' : ''}${b ? `, ${b} bridge${b > 1 ? 's' : ''}` : ''}. Crossing costs +${RIVER_CROSSING_COST} MP, vehicles only by bridge; an assault across it gets +${RIVER_ASSAULT_PENALTY} to the defender's resistance.</div>`;
 }
 
 function renderHexPanel(el: HTMLElement, k: string) {
@@ -494,20 +546,28 @@ function renderUnitPanel() {
     const o = view.orders[u.id];
     const cancel = o && mine(u) && canIssue() ? ' <button class="x" data-act="clear" title="Cancel order (Del), the unit will defend">✕</button>' : '';
     html += `<div class="order-line">Order: <b>${orderText(o)}</b>${cancel}</div>`;
+    const tgt = o?.kind === 'attack' ? unitById(o.targetId) : undefined;
+    if (o?.kind === 'attack' && tgt && mine(u) && canIssue() && assaultOptional(u, tgt))
+      html += `<label class="order-opt"><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault <span class="muted">(melee, rerolls misses, takes the hex; return fire comes first)</span></label>`;
     if (mine(u)) {
-      // Attack preview when hovering an enemy
+      // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
       const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;
       if (hovered && hovered.side !== u.side) {
-        const inRange = weaponsInRange(u, hexDistance(u.pos, hovered.pos)).length > 0;
-        html += inRange
-          ? `<div class="preview">Attack on ${label(hovered.id)}: expected damage ≈ <b>${expectedDamage(u, hovered, view.map, false).toFixed(1)}</b> HP per turn</div>`
-          : `<div class="preview">${label(hovered.id)} is out of range (${hexDistance(u.pos, hovered.pos)} hexes)</div>`;
+        if (canAttack(u, hovered)) {
+          const line = (assault: boolean) => {
+            const f = attackForecast(u, hovered, assault);
+            return `<div>${assault ? 'Assault' : 'Fire'}: deal ≈ <b>${f.dealt}</b>, take ≈ <b>${f.taken}</b> <span class="muted">${f.returnNote}</span></div>`;
+          };
+          html += `<div class="preview"><div class="muted">Attack on ${label(hovered.id)} (low value if it defends):</div>${
+            assaultOnly(u, hovered) ? line(true) : line(false) + (assaultOptional(u, hovered) ? line(true) : '')}</div>`;
+        } else html += `<div class="preview">${label(hovered.id)} is out of range (${hexDistance(u.pos, hovered.pos)} hexes)</div>`;
       }
     }
   }
   html += unitHistoryHtml(u.id);
   el.innerHTML = html;
   el.querySelector('[data-act=clear]')?.addEventListener('click', () => issue(u, null));
+  el.querySelector<HTMLInputElement>('[data-act=assault]')?.addEventListener('change', (ev) => setAssault(u, (ev.target as HTMLInputElement).checked));
   const det = el.querySelector('details');
   det?.addEventListener('toggle', () => { historyOpen = det.open; });
 }
@@ -542,7 +602,8 @@ function renderLog() {
       switch (e.type) {
         case 'move': return `<div>${label(e.unitId)}: moved ${e.path.length} hex${e.path.length === 1 ? '' : 'es'}</div>`;
         case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}</div>`;
-        case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} → ${label(e.targetId)}${e.returnFire ? ' (return fire)' : ''}: ${e.shots} shots, ${e.hits} hits, ${e.saved} saved by armor, damage <b>${e.damage}</b></div>`;
+        case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} ${e.assault ? 'assaults' : '→'} ${label(e.targetId)}${e.returnFire ? ' (return fire)' : ''}: ${e.shots} shots, ${e.hits} hits${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage <b>${e.damage}</b></div>`;
+        case 'advance': return `<div>${label(e.unitId)}: advanced into the captured hex</div>`;
         case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}</div>`;
         case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: destroyed</b></div>`;
       }
@@ -633,13 +694,29 @@ function startReplay(rec: TurnRecord) {
           frame: (t) => { const p = posOf(e.unitId); r.fx = p ? floater(p, 'stop', 'fl-stop', t) : ''; },
         });
         break;
+      case 'advance': {
+        steps.push({
+          dur: 400, caption: `${label(e.unitId)}: advances into the captured hex`,
+          frame: (t) => r.at.set(e.unitId, lerp(hexCenter(e.from), hexCenter(e.to), ease(t))),
+          end: () => { const u = r.units.get(e.unitId); if (u) u.pos = e.to; r.at.delete(e.unitId); },
+        });
+        break;
+      }
       case 'attack': {
         let applied = false;
         const own = knownUnits.get(e.attackerId)?.side === view?.side;
+        const verb = e.returnFire ? 'returns fire at' : e.assault ? 'assaults' : '→';
         steps.push({
-          dur: 1100,
-          caption: `${label(e.attackerId)} ${e.returnFire ? 'returns fire at' : '→'} ${label(e.targetId)}: ${e.hits} of ${e.shots} hit, ${e.saved} saved by armor, damage ${e.damage}`,
+          dur: e.assault ? 1300 : 1100,
+          caption: `${label(e.attackerId)} ${verb} ${label(e.targetId)}: ${e.hits} of ${e.shots} hit${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage ${e.damage}`,
           frame: (t) => {
+            const home = r.units.get(e.attackerId) ? hexCenter(r.units.get(e.attackerId)!.pos) : null;
+            if (e.assault && home) {
+              // Assault: the attacker lunges into the target hex and falls back.
+              const b0 = posOf(e.targetId);
+              if (b0) r.at.set(e.attackerId, lerp(home, b0, 0.55 * Math.sin(Math.PI * Math.min(1, t / 0.7))));
+              if (t >= 1) r.at.delete(e.attackerId);
+            }
             const a = posOf(e.attackerId), b = posOf(e.targetId);
             if (!a || !b) { r.fx = ''; return; }
             let fx = `<line class="fire-line ${own ? 'own' : 'enemy'}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" opacity="${t < 0.8 ? 0.9 : (1 - t) * 4.5}"/>`;
@@ -655,6 +732,7 @@ function startReplay(rec: TurnRecord) {
           },
           end: () => {
             if (!applied) { const u = r.units.get(e.targetId); if (u) u.hp = Math.max(0, u.hp - e.damage); }
+            if (e.assault) r.at.delete(e.attackerId);
             r.fx = '';
           },
         });

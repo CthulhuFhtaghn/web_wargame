@@ -33,6 +33,7 @@ export const eventsFor = (events: TurnEvent[], state: GameState, side: Side, bef
     switch (e.type) {
       case 'move':
       case 'moveBlocked':
+      case 'advance':
         return known.has(e.unitId);
       case 'destroyed':
         return sideOf.get(e.unitId) === side || known.has(e.unitId) || events.some((x) => x.type === 'attack' && x.targetId === e.unitId && sideOf.get(x.attackerId) === side);

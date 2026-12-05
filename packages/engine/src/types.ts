@@ -3,7 +3,8 @@ import type { Side, Terrain } from './data.ts';
 
 export type Order =
   | { kind: 'move'; path: Hex[] } // path excludes the start hex
-  | { kind: 'attack'; targetId: string };
+  /** assault: close combat on an adjacent hex; the attacker advances into it if it is cleared. */
+  | { kind: 'attack'; targetId: string; assault?: boolean };
 // No order = defence (+DEFEND_BONUS to resistance).
 
 export interface Unit {
@@ -46,7 +47,8 @@ export interface GameState {
 export type TurnEvent =
   | { type: 'move'; unitId: string; from: Hex; path: Hex[] }
   | { type: 'moveBlocked'; unitId: string; at: Hex; reason: 'occupied' | 'full' | 'zoc' }
-  | { type: 'attack'; attackerId: string; targetId: string; returnFire: boolean; shots: number; hits: number; saved: number; damage: number }
+  | { type: 'attack'; attackerId: string; targetId: string; returnFire: boolean; assault?: boolean; shots: number; hits: number; saved: number; damage: number; rerolled?: number }
+  | { type: 'advance'; unitId: string; from: Hex; to: Hex }
   | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'targetGone' }
   | { type: 'destroyed'; unitId: string };
 

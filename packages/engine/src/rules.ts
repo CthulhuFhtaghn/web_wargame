@@ -28,8 +28,22 @@ export const currentWeapons = (u: Unit): { weapon: WeaponProfile; count: number;
 export const maxWeaponRange = (u: Unit): number =>
   Math.max(0, ...currentWeapons(u).filter((w) => w.count > 0).map((w) => w.weapon.maxRange));
 
-export const weaponsInRange = (u: Unit, distance: number) =>
-  currentWeapons(u).filter((w) => w.count > 0 && distance >= w.weapon.minRange && distance <= w.weapon.maxRange);
+/** Weapons that can fire at this distance. Melee weapons count only in close combat (an assault). */
+export const weaponsInRange = (u: Unit, distance: number, closeCombat = false) =>
+  currentWeapons(u).filter(
+    (w) => w.count > 0 && distance >= w.weapon.minRange && distance <= w.weapon.maxRange && (closeCombat || !w.weapon.melee),
+  );
+
+export const hasMeleeWeapons = (u: Unit) => unitType(u).weapons.some(({ weapon }) => WEAPONS[weapon].melee);
+
+/** Can `u` attack `target` at all: by fire, or by assault if adjacent. */
+export const canAttack = (u: Unit, target: Unit) => {
+  const d = hexDistance(u.pos, target.pos);
+  return weaponsInRange(u, d).length > 0 || (d === 1 && weaponsInRange(u, d, true).length > 0);
+};
+
+/** Units with melee weapons (Crawlers, Hermit Tank) always attack by assault. */
+export const mustAssault = (u: Unit) => hasMeleeWeapons(u);
 
 export const terrainAt = (map: GameMap, h: Hex) => map.tiles[hexKey(h)];
 
@@ -159,18 +173,18 @@ export interface ShotContext {
   distance: number;
   targetTerrainCover: number;
   targetDefending: boolean;
-  /** Shooter is adjacent to the target across an unbridged river. */
+  /** Assault across an unbridged river. */
   acrossRiver?: boolean;
 }
 
-export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDefending: boolean): ShotContext => {
+export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDefending: boolean, assault = false): ShotContext => {
   const distance = hexDistance(attacker.pos, target.pos);
   return {
     distance,
     targetTerrainCover: TERRAIN_COVER[terrainAt(map, target.pos)],
     targetDefending,
-    // Only close-range fire (adjacent hexes) suffers from the river; ranged fire does not.
-    acrossRiver: distance === 1 && crossesRiver(map, attacker.pos, target.pos),
+    // The river only hampers an assault across it, not fire.
+    acrossRiver: assault && distance === 1 && crossesRiver(map, attacker.pos, target.pos),
   };
 };
 
@@ -190,14 +204,19 @@ export const saveChance = (w: WeaponProfile, target: Unit): number =>
 
 export const damagePerHit = (w: WeaponProfile, target: Unit): number => Math.min(w.damage, unitType(target).damageCap);
 
-/** Expected HP the attacker removes from the target in one turn (used for UI previews and the AI). */
-export const expectedDamage = (attacker: Unit, target: Unit, map: GameMap, targetDefending: boolean): number => {
+/**
+ * Expected HP the attacker removes from the target in one turn (used for UI previews and the AI).
+ * In an assault melee weapons join in and every miss is rerolled once: P(hit) = 1 - (1 - p)^2.
+ * `returnFire` marks fire back at an assault, where melee weapons are used too (without rerolls).
+ */
+export const expectedDamage = (attacker: Unit, target: Unit, map: GameMap, targetDefending: boolean, assault = false, returnFire = false): number => {
   const distance = hexDistance(attacker.pos, target.pos);
-  const ctx = shotContext(map, attacker, target, targetDefending);
-  return weaponsInRange(attacker, distance).reduce(
-    (sum, { weapon, count }) => sum + count * hitChance(weapon, target, ctx) * (1 - saveChance(weapon, target)) * damagePerHit(weapon, target),
-    0,
-  );
+  const ctx = shotContext(map, attacker, target, targetDefending, assault);
+  return weaponsInRange(attacker, distance, assault || returnFire).reduce((sum, { weapon, count }) => {
+    const p = hitChance(weapon, target, ctx);
+    const pHit = assault ? 1 - (1 - p) ** 2 : p;
+    return sum + count * pHit * (1 - saveChance(weapon, target)) * damagePerHit(weapon, target);
+  }, 0);
 };
 
 // ---------- Order validation ----------
@@ -223,8 +242,11 @@ export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<str
       const target = knownUnits.find((u) => u.id === order.targetId);
       if (!target || target.side === unit.side || target.hp <= 0) return { ok: false, error: 'No such target' };
       if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Target is not visible' };
-      if (weaponsInRange(unit, hexDistance(unit.pos, target.pos)).length === 0) return { ok: false, error: 'Target is out of range' };
-      return { ok: true, order: { kind: 'attack', targetId: target.id } };
+      const d = hexDistance(unit.pos, target.pos);
+      const assault = !!order.assault || mustAssault(unit);
+      if (assault && d !== 1) return { ok: false, error: 'Assault needs an adjacent target' };
+      if (weaponsInRange(unit, d, assault).length === 0) return { ok: false, error: 'Target is out of range' };
+      return { ok: true, order: assault ? { kind: 'attack', targetId: target.id, assault: true } : { kind: 'attack', targetId: target.id } };
     }
     default:
       return { ok: false, error: 'Unknown order' };

@@ -12,6 +12,7 @@
       <div id="slots"></div>
       <div class="spacer"></div>
       <span id="conn" class="conn">connecting…</span>
+      <button id="replay-btn" class="ghost" hidden title="Watch last turn again. Orders you already gave are kept.">⟲ Replay last turn</button>
       <button id="restart" class="ghost" title="Restart the battle">New battle</button>
       <button id="ready" class="primary">End orders</button>
     </header>
@@ -21,7 +22,7 @@
       <aside id="side">
         <div id="unit-panel" class="panel"></div>
         <div class="panel"><h3>Your battalions</h3><div id="unit-list"></div></div>
-        <div class="panel"><h3 class="log-h">Last turn log <button id="replay-btn" class="ghost small" hidden>▶ Replay</button></h3><div id="log"></div></div>
+        <div class="panel"><h3 class="log-h">Last turn log</h3><div id="log"></div></div>
       </aside>
     </main>
     <div id="overlay" hidden></div>

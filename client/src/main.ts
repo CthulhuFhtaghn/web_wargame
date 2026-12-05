@@ -263,11 +263,14 @@ svg.addEventListener('click', (e) => {
   }
   // No order possible here: select something in this hex instead.
   // Repeated clicks cycle through the hex's units and then the hex itself; a click on the selected empty hex clears it.
+  // Selection priority in a stack: own units without an order, then own units with one, then the rest.
+  const rank = (u: Unit) => (mine(u) ? (view!.orders[u.id] ? 1 : 0) : 2);
+  here.sort((a, b) => rank(a) - rank(b));
   if (!here.length) selectHex(selectedHex === k ? null : k);
-  else if (selectedHex === k) selectUnit(here.find(mine)?.id ?? here[here.length - 1].id);
+  else if (selectedHex === k) selectUnit(here[0].id);
   else {
     const i = here.findIndex((u) => u.id === selectedId);
-    if (i < 0) selectUnit((here.find(mine) ?? here[here.length - 1]).id);
+    if (i < 0) selectUnit(here[0].id);
     else if (i === here.length - 1) selectHex(k);
     else selectUnit(here[i + 1].id);
   }

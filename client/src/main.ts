@@ -1,0 +1,373 @@
+import {
+  UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
+  reachableHexes, unitType, validateOrder, weaponsInRange,
+  type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type Unit,
+} from '@wargame/engine';
+import { LocalLink, OFFLINE, ServerLink } from './net.ts';
+import { hexCenter, hexCorners, mapPixelSize, symbolSvg } from './hexdraw.ts';
+
+// ---------- Client state (never authoritative: the server decides) ----------
+let view: GameView | null = null;
+let slots: SlotStatus[] = [];
+let mySlot: string | null = null;
+let lastTurn: TurnEvent[] | null = null;
+let selectedId: string | null = null;
+let hoverKey: string | null = null;
+/** Every unit we've ever seen, so the log can name destroyed or hidden units. */
+const knownUnits = new Map<string, Unit>();
+
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage may be unavailable */ } },
+};
+const token = store.get('wg-token') ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
+store.set('wg-token', token);
+const playerName = OFFLINE ? 'Вы' : store.get('wg-name') ?? `Игрок ${token.slice(0, 4)}`;
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const svg = document.getElementById('map') as unknown as SVGSVGElement;
+
+const link = new (OFFLINE ? LocalLink : ServerLink)(
+  onServerMessage,
+  (ok) => {
+    const c = $('conn');
+    c.textContent = OFFLINE ? 'офлайн-режим: сервер в этой вкладке' : ok ? 'онлайн' : 'нет связи с сервером…';
+    c.className = 'conn ' + (ok ? 'ok' : 'bad');
+  },
+  () => link.send({ t: 'join', token, name: playerName }),
+);
+
+function onServerMessage(m: ServerMessage) {
+  switch (m.t) {
+    case 'welcome':
+      mySlot = m.slot;
+      break;
+    case 'state':
+      view = m.view;
+      slots = m.slots;
+      lastTurn = m.lastTurn;
+      for (const u of view.units) knownUnits.set(u.id, u);
+      if (selectedId && !view.units.some((u) => u.id === selectedId)) selectedId = null;
+      render();
+      break;
+    case 'error':
+      toast(m.message);
+      break;
+  }
+}
+
+// ---------- Helpers ----------
+const unitById = (id: string) => view?.units.find((u) => u.id === id);
+const unitAt = (k: string) => view?.units.find((u) => hexKey(u.pos) === k);
+const mine = (u: Unit) => canCommand(u, mySlot, slots);
+const myReady = () => !!slots.find((s) => s.id === mySlot)?.ready;
+const canIssue = () => !!view && view.status === 'orders' && !myReady();
+const selected = () => (selectedId ? unitById(selectedId) : undefined);
+const label = (id: string) => {
+  const u = knownUnits.get(id);
+  if (!u) return 'неизвестный юнит';
+  return `${UNIT_TYPES[u.type].nameRu} ${id.replace(/^\D+/, '#')}`;
+};
+
+let reachCache: { id: string; turn: number; r: Reachable } | null = null;
+const reachFor = (u: Unit): Reachable => {
+  if (!view) throw new Error('no view');
+  if (reachCache?.id !== u.id || reachCache.turn !== view.turn) reachCache = { id: u.id, turn: view.turn, r: reachableHexes(view.map, view.units, u) };
+  return reachCache.r;
+};
+const targetsFor = (u: Unit) =>
+  view!.units.filter((t) => t.side !== u.side && weaponsInRange(u, hexDistance(u.pos, t.pos)).length > 0);
+
+function issue(unit: Unit, order: Order | null) {
+  if (!view) return;
+  if (order) {
+    const check = validateOrder(view.map, view.units, new Set(view.visible), unit, order);
+    if (!check.ok) return toast(check.error);
+    order = check.order;
+    view.orders[unit.id] = order; // optimistic; the server echoes the real state
+  } else delete view.orders[unit.id];
+  link.send({ t: 'order', unitId: unit.id, order });
+  render();
+}
+
+let toastTimer = 0;
+function toast(text: string) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ---------- Map rendering (SVG) ----------
+const ns = 'http://www.w3.org/2000/svg';
+
+function renderMap() {
+  if (!view) return;
+  const { w, h } = mapPixelSize(view.map.width, view.map.height);
+  svg.setAttribute('width', String(w));
+  svg.setAttribute('height', String(h));
+  const visible = new Set(view.visible);
+  const sel = selected();
+  const selMine = sel && mine(sel) && canIssue();
+  const reach = selMine ? reachFor(sel) : null;
+  const targets = new Set(selMine ? targetsFor(sel).map((t) => t.id) : []);
+
+  let html = '<defs>' +
+    '<marker id="arrow-move" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0d060"/></marker>' +
+    '<marker id="arrow-attack" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ff5a4e"/></marker>' +
+    '</defs>';
+
+  // Terrain
+  for (const [k, terrain] of Object.entries(view.map.tiles)) {
+    const hex = parseHexKey(k);
+    html += `<polygon class="hex t-${terrain}" points="${hexCorners(hex)}"/>`;
+    if (terrain === 'forest') html += forestDeco(hex);
+    if (terrain === 'hills') html += hillsDeco(hex);
+    if (!visible.has(k)) html += `<polygon class="fog" points="${hexCorners(hex)}"/>`;
+    if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
+  }
+
+  // Trails of last turn's movement
+  for (const e of lastTurn ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
+
+  // Existing orders of our side
+  for (const [id, order] of Object.entries(view.orders)) {
+    const u = unitById(id);
+    if (!u) continue;
+    if (order.kind === 'move') html += polyline([u.pos, ...order.path], 'order-move', 'arrow-move');
+    if (order.kind === 'attack') {
+      const t = unitById(order.targetId);
+      if (t) html += polyline([u.pos, t.pos], 'order-attack', 'arrow-attack', true);
+    }
+  }
+
+  // Path preview under the cursor
+  if (reach && hoverKey && reach.cost.has(hoverKey)) {
+    const p = pathTo(reach, parseHexKey(hoverKey));
+    if (p) html += polyline([sel!.pos, ...p], 'hover-path');
+  }
+
+  // Units
+  for (const u of view.units) html += counterSvg(u, u.id === selectedId, targets.has(u.id));
+
+  // Invisible hit areas on top for clicks/hover
+  for (const k of Object.keys(view.map.tiles)) html += `<polygon class="hex-hit" data-hex="${k}" points="${hexCorners(parseHexKey(k))}"/>`;
+
+  svg.innerHTML = html;
+}
+
+function polyline(hexes: Hex[], cls: string, marker?: string, shorten = false) {
+  const pts = hexes.map(hexCenter);
+  if (shorten && pts.length === 2) {
+    // Stop the arrow at the target's edge so it doesn't hide the counter.
+    const [a, b] = pts;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const k = Math.max(0, (len - 22) / len);
+    pts[1] = { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+  }
+  const d = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  return `<polyline class="${cls}" points="${d}" ${marker ? `marker-end="url(#${marker})"` : ''}/>`;
+}
+
+function counterSvg(u: Unit, isSel: boolean, targetable: boolean) {
+  const t = unitType(u);
+  const { x, y } = hexCenter(u.pos);
+  const hpFrac = u.hp / t.hp;
+  const hpColor = hpFrac > 0.6 ? '#5fbf6a' : hpFrac > 0.3 ? '#e3b341' : '#d9534f';
+  const order = view!.orders[u.id];
+  const cls = ['counter', u.side, isSel ? 'selected' : '', u.side === 'players' && !mine(u) ? 'locked' : ''].join(' ');
+  let s = `<g class="${cls}" transform="translate(${x},${y})">`;
+  if (targetable) s += '<circle class="targetable" r="28"/>';
+  s += '<rect class="body" x="-22" y="-18" width="44" height="34" rx="4"/>';
+  s += `<g transform="translate(0,-6)">${symbolSvg(t.symbol)}</g>`;
+  s += `<text class="lbl" y="11">${t.short}</text>`;
+  s += `<rect x="-20" y="12.5" width="40" height="3" fill="#3a1d1d"/><rect x="-20" y="12.5" width="${(40 * hpFrac).toFixed(1)}" height="3" fill="${hpColor}"/>`;
+  if (order?.kind === 'defend') s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
+  else if (order) s += '<circle class="order-badge" cx="18" cy="-15" r="4"/>';
+  return s + '</g>';
+}
+
+function forestDeco(h: Hex) {
+  const { x, y } = hexCenter(h);
+  return [[-10, -4], [8, -8], [0, 8], [12, 8], [-12, 10]]
+    .map(([dx, dy]) => `<path d="M${x + dx},${y + dy - 7} l5,9 h-10 z" fill="#27401f" opacity=".8" pointer-events="none"/>`)
+    .join('');
+}
+function hillsDeco(h: Hex) {
+  const { x, y } = hexCenter(h);
+  return `<path d="M${x - 16},${y + 8} q8,-14 16,0 q8,-12 16,0" fill="none" stroke="#5d5136" stroke-width="2" pointer-events="none"/>`;
+}
+
+// ---------- Map input ----------
+svg.addEventListener('click', (e) => {
+  const k = (e.target as Element).getAttribute('data-hex');
+  if (!view || !k) return;
+  const clicked = unitAt(k);
+  const sel = selected();
+
+  if (sel && mine(sel) && canIssue()) {
+    if (clicked && clicked.side !== sel.side) {
+      if (weaponsInRange(sel, hexDistance(sel.pos, clicked.pos)).length) return issue(sel, { kind: 'attack', targetId: clicked.id });
+      return toast('Цель вне досягаемости');
+    }
+    if (!clicked && reachFor(sel).cost.has(k)) return issue(sel, { kind: 'move', path: [parseHexKey(k)] });
+  }
+  selectedId = clicked && clicked.id !== selectedId ? clicked.id : clicked ? selectedId : null;
+  render();
+});
+
+svg.addEventListener('mousemove', (e) => {
+  const k = (e.target as Element).getAttribute('data-hex');
+  if (k === hoverKey) return;
+  hoverKey = k;
+  renderMap();
+  renderUnitPanel();
+});
+svg.addEventListener('mouseleave', () => { hoverKey = null; renderMap(); renderUnitPanel(); });
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { selectedId = null; render(); }
+  const sel = selected();
+  if (sel && mine(sel) && canIssue()) {
+    if (e.key === 'd' || e.key === 'в') issue(sel, { kind: 'defend' });
+    if (e.key === 'Backspace' || e.key === 'Delete') issue(sel, null);
+  }
+});
+
+// ---------- Side panels ----------
+function orderText(o: Order | undefined): string {
+  if (!o) return 'нет приказа';
+  if (o.kind === 'defend') return 'оборона';
+  if (o.kind === 'move') return `движение на ${o.path.length} гекс.`;
+  return `атака: ${label(o.targetId)}`;
+}
+
+function renderUnitPanel() {
+  const el = $('unit-panel');
+  const u = selected();
+  if (!u || !view) {
+    el.innerHTML = '<h3>Батальон</h3><div class="muted">Выберите свой батальон на карте. Кликните по подсвеченному гексу, чтобы двигаться, или по врагу в красном кольце, чтобы атаковать.</div>';
+    return;
+  }
+  const t = unitType(u);
+  const own = u.side === view.side;
+  const weapons = currentWeapons(u)
+    .map(({ weapon, count, max }) => `<tr><td>${weapon.name}</td><td>${count}/${max}</td><td>${weapon.minRange > 1 ? weapon.minRange + '–' : ''}${weapon.maxRange}</td><td>${weapon.accuracy}</td><td>${weapon.penetration}</td><td>${weapon.damage}</td></tr>`)
+    .join('');
+  const abilityRu: Record<string, string> = { breakthrough: 'Прорыв', disengage: 'Выход из боя', indirectFire: 'Непрямой огонь', deploy: 'Развёртывание', noReturnFire: 'Без ответного огня' };
+  const slot = slots.find((s) => s.id === u.owner);
+  let html = `<h3>${own ? (mine(u) ? 'Ваш батальон' : 'Союзник: ' + (slot?.player ?? slot?.name)) : 'Противник'}</h3>
+    <h2>${label(u.id)}</h2>
+    <div class="muted">${t.name}${slot && own ? ' · ' + slot.name : ''}</div>
+    <div class="hpbar"><div style="width:${(100 * u.hp) / t.hp}%"></div></div><div class="muted">HP ${u.hp} / ${t.hp}</div>
+    <div class="stats">
+      <div class="stat"><b>${t.mp}</b><span>ОД (${{ foot: 'пеший', wheeled: 'колёсный', tracked: 'гусеничный' }[t.moveType]})</span></div>
+      <div class="stat"><b>${t.armor || '—'}</b><span>броня</span></div>
+      <div class="stat"><b>${t.defence}</b><span>защита</span></div>
+      <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
+      <div class="stat"><b>${t.vision}</b><span>обзор</span></div>
+      <div class="stat"><b>${{ plain: 'равнина', forest: 'лес', hills: 'холмы', water: 'вода' }[view.map.tiles[hexKey(u.pos)]]}</b><span>местность</span></div>
+    </div>
+    <table class="weapons"><tr><th>Оружие</th><th>шт.</th><th>дальн.</th><th>точн.</th><th>проб.</th><th>урон</th></tr>${weapons}</table>
+    ${t.abilities.map((a) => `<span class="abil">${abilityRu[a]}</span>`).join('')}`;
+
+  if (own) {
+    html += `<div class="order-line">Приказ: <b>${orderText(view.orders[u.id])}</b></div>`;
+    if (mine(u)) {
+      const can = canIssue();
+      html += `<div class="actions">
+        <button data-act="defend" ${can ? '' : 'disabled'} class="${view.orders[u.id]?.kind === 'defend' ? 'active' : ''}">Оборона (D)</button>
+        <button data-act="clear" ${can && view.orders[u.id] ? '' : 'disabled'}>Отменить приказ</button>
+      </div>`;
+      // Attack preview when hovering an enemy
+      const hovered = hoverKey ? unitAt(hoverKey) : undefined;
+      if (hovered && hovered.side !== u.side) {
+        const inRange = weaponsInRange(u, hexDistance(u.pos, hovered.pos)).length > 0;
+        html += inRange
+          ? `<div class="preview">Атака по «${label(hovered.id)}»: ожидаемый урон ≈ <b>${expectedDamage(u, hovered, view.map, false).toFixed(1)}</b> HP за ход</div>`
+          : `<div class="preview">«${label(hovered.id)}» вне досягаемости (${hexDistance(u.pos, hovered.pos)} гекс.)</div>`;
+      }
+    }
+  }
+  el.innerHTML = html;
+  el.querySelector('[data-act=defend]')?.addEventListener('click', () => issue(u, { kind: 'defend' }));
+  el.querySelector('[data-act=clear]')?.addEventListener('click', () => issue(u, null));
+}
+
+function renderUnitList() {
+  if (!view) return;
+  const own = view.units.filter((u) => u.side === view!.side);
+  $('unit-list').innerHTML = own
+    .map((u) => {
+      const o = view!.orders[u.id];
+      const t = unitType(u);
+      return `<div class="unit-row ${u.id === selectedId ? 'sel' : ''} ${mine(u) ? '' : 'locked'}" data-id="${u.id}">
+        <span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${t.hp}</span>
+        <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : '—'}</span></div>`;
+    })
+    .join('');
+  $('unit-list').querySelectorAll<HTMLElement>('.unit-row').forEach((row) =>
+    row.addEventListener('click', () => { selectedId = row.dataset.id!; render(); }),
+  );
+}
+
+function renderLog() {
+  const el = $('log');
+  if (!lastTurn) { el.innerHTML = '<div class="muted">Пока ходов не было.</div>'; return; }
+  if (!lastTurn.length) { el.innerHTML = '<div class="muted">Ничего не произошло.</div>'; return; }
+  const ownSide = (id: string) => knownUnits.get(id)?.side === view?.side;
+  el.innerHTML = lastTurn
+    .map((e) => {
+      switch (e.type) {
+        case 'move': return `<div>${label(e.unitId)}: движение на ${e.path.length} гекс.</div>`;
+        case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: движение остановлено, ${e.reason === 'zoc' ? 'зона контроля противника' : 'гекс занят'}</div>`;
+        case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} → ${label(e.targetId)}${e.returnFire ? ' (ответный огонь)' : ''}: ${e.shots} выстр., ${e.hits} попад., ${e.saved} отбито бронёй, урон <b>${e.damage}</b></div>`;
+        case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: атака сорвана, ${{ outOfRange: 'цель вне досягаемости', notVisible: 'цель не видна', targetGone: 'цели больше нет' }[e.reason]}</div>`;
+        case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: уничтожен</b></div>`;
+      }
+    })
+    .join('');
+}
+
+function renderTopbar() {
+  if (!view) return;
+  $('turn').textContent = `· ход ${view.turn}`;
+  $('slots').innerHTML = slots
+    .map((s) => `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''}">${s.name}: ${s.player ?? 'свободно'}${s.ready ? ' ✓' : ''}</span>`)
+    .join('');
+  const btn = $<HTMLButtonElement>('ready');
+  btn.disabled = !mySlot || view.status !== 'orders';
+  btn.textContent = myReady() ? 'Ждём остальных… (отменить)' : 'Завершить приказы';
+  btn.classList.toggle('waiting', myReady());
+  const sel = selected();
+  $('hint').textContent = !mySlot ? 'Все места заняты: вы наблюдатель.' : myReady() ? 'Приказы отправлены. Ход выполнится, когда все будут готовы.' : sel && mine(sel) ? 'ЛКМ по гексу — движение, по врагу — атака, D — оборона, Esc — снять выбор' : '';
+  const ov = $('overlay');
+  ov.hidden = view.status === 'orders';
+  if (view.status !== 'orders') ov.innerHTML = `<div class="box"><h1>${view.status === 'won' ? 'Победа!' : 'Поражение'}</h1><button class="primary" id="again">Новый бой</button></div>`;
+  document.getElementById('again')?.addEventListener('click', () => link.send({ t: 'restart' }));
+}
+
+$('ready').addEventListener('click', () => link.send({ t: 'ready', ready: !myReady() }));
+// Two-click confirmation (browser confirm() is blocked in some embeds).
+let restartArmed = 0;
+$('restart').addEventListener('click', () => {
+  const btn = $('restart');
+  if (Date.now() - restartArmed < 3000) {
+    restartArmed = 0;
+    btn.textContent = 'Новый бой';
+    link.send({ t: 'restart' });
+  } else {
+    restartArmed = Date.now();
+    btn.textContent = 'Точно? Нажмите ещё раз';
+    setTimeout(() => { if (restartArmed && Date.now() - restartArmed >= 3000) { restartArmed = 0; btn.textContent = 'Новый бой'; } }, 3100);
+  }
+});
+
+function render() {
+  renderTopbar();
+  renderMap();
+  renderUnitPanel();
+  renderUnitList();
+  renderLog();
+}

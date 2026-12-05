@@ -1,0 +1,17 @@
+{
+  "name": "@wargame/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:offline": "node scripts/build-offline.mjs"
+  },
+  "dependencies": {
+    "@wargame/engine": "*"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}

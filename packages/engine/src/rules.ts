@@ -1,0 +1,191 @@
+import { hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
+import {
+  DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
+  type Ability, type Side, type UnitType, type WeaponProfile,
+} from './data.ts';
+import type { GameMap, Order, Unit } from './types.ts';
+
+export const unitType = (u: Unit): UnitType => {
+  const t = UNIT_TYPES[u.type];
+  if (!t) throw new Error(`Unknown unit type ${u.type}`);
+  return t;
+};
+
+export const hasAbility = (u: Unit, a: Ability) => unitType(u).abilities.includes(a);
+
+export const enemySide = (s: Side): Side => (s === 'players' ? 'monsters' : 'players');
+
+/** Weapon counts shrink with health: round(max * hp / maxHp). */
+export const currentWeapons = (u: Unit): { weapon: WeaponProfile; count: number; max: number }[] => {
+  const t = unitType(u);
+  return t.weapons.map(({ weapon, count }) => ({
+    weapon: WEAPONS[weapon],
+    max: count,
+    count: u.hp <= 0 ? 0 : Math.round((count * u.hp) / t.hp),
+  }));
+};
+
+export const maxWeaponRange = (u: Unit): number =>
+  Math.max(0, ...currentWeapons(u).filter((w) => w.count > 0).map((w) => w.weapon.maxRange));
+
+export const weaponsInRange = (u: Unit, distance: number) =>
+  currentWeapons(u).filter((w) => w.count > 0 && distance >= w.weapon.minRange && distance <= w.weapon.maxRange);
+
+export const terrainAt = (map: GameMap, h: Hex) => map.tiles[hexKey(h)];
+
+export const onMap = (map: GameMap, h: Hex) => map.tiles[hexKey(h)] !== undefined;
+
+// ---------- Visibility ----------
+
+/** Hexes seen by a side: within vision range of any of its units. No line of sight yet. */
+export const visibleHexes = (map: GameMap, units: Unit[], side: Side): Set<string> => {
+  const seen = new Set<string>();
+  const own = units.filter((u) => u.side === side && u.hp > 0);
+  for (const key of Object.keys(map.tiles)) {
+    const [q, r] = key.split(',').map(Number);
+    if (own.some((u) => hexDistance(u.pos, { q, r }) <= unitType(u).vision)) seen.add(key);
+  }
+  return seen;
+};
+
+// ---------- Movement ----------
+
+/** Hexes adjacent to at least one (known) enemy unit: the enemy zone of control. */
+export const zocHexes = (units: Unit[], side: Side): Set<string> => {
+  const zoc = new Set<string>();
+  for (const e of units) {
+    if (e.side === side || e.hp <= 0) continue;
+    for (const n of neighbors(e.pos)) zoc.add(hexKey(n));
+  }
+  return zoc;
+};
+
+export interface Reachable {
+  /** hexKey -> MP spent to get there */
+  cost: Map<string, number>;
+  /** hexKey -> previous hexKey on the cheapest path */
+  prev: Map<string, string>;
+}
+
+/**
+ * Dijkstra over movement costs. Rules:
+ * - can't enter water or hexes held by enemies; can pass through friends but not stop on them;
+ * - entering an enemy ZOC hex ends movement;
+ * - moving from one ZOC hex directly into another is forbidden (Disengage ignores ZOC when leaving).
+ * `units` is what the mover's side knows about; the server re-checks during execution.
+ */
+export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reachable => {
+  const t = unitType(mover);
+  const zoc = zocHexes(units, mover.side);
+  const occupiedBy = new Map(units.filter((u) => u.hp > 0 && u.id !== mover.id).map((u) => [hexKey(u.pos), u]));
+  const disengage = hasAbility(mover, 'disengage');
+  const startKey = hexKey(mover.pos);
+  const cost = new Map<string, number>([[startKey, 0]]);
+  const prev = new Map<string, string>();
+  const queue: { h: Hex; c: number }[] = [{ h: mover.pos, c: 0 }];
+
+  while (queue.length) {
+    queue.sort((a, b) => a.c - b.c);
+    const { h, c } = queue.shift()!;
+    const k = hexKey(h);
+    if (c > (cost.get(k) ?? Infinity)) continue;
+    const inZoc = zoc.has(k);
+    // Entering ZOC stops the unit (but the start hex may be in ZOC).
+    if (inZoc && k !== startKey) continue;
+    for (const n of neighbors(h)) {
+      const terrain = terrainAt(map, n);
+      if (!terrain) continue;
+      const nk = hexKey(n);
+      const other = occupiedBy.get(nk);
+      if (other && other.side !== mover.side) continue;
+      if (inZoc && zoc.has(nk) && !disengage) continue;
+      const nc = c + MOVE_COST[terrain][t.moveType];
+      if (nc > t.mp || nc >= (cost.get(nk) ?? Infinity)) continue;
+      cost.set(nk, nc);
+      prev.set(nk, k);
+      queue.push({ h: n, c: nc });
+    }
+  }
+  // Can't end on a friendly unit.
+  for (const k of [...cost.keys()]) if (k !== startKey && occupiedBy.has(k)) cost.delete(k);
+  cost.delete(startKey);
+  return { cost, prev };
+};
+
+export const pathTo = (r: Reachable, target: Hex): Hex[] | null => {
+  let k = hexKey(target);
+  if (!r.cost.has(k)) return null;
+  const path: Hex[] = [];
+  while (r.prev.has(k)) {
+    const [q, rr] = k.split(',').map(Number);
+    path.unshift({ q, r: rr });
+    k = r.prev.get(k)!;
+  }
+  return path;
+};
+
+// ---------- Combat math ----------
+
+export interface ShotContext {
+  distance: number;
+  targetTerrainCover: number;
+  targetDefending: boolean;
+}
+
+export const hitChance = (w: WeaponProfile, target: Unit, ctx: ShotContext): number => {
+  const resistance =
+    unitType(target).defence +
+    ctx.targetTerrainCover +
+    (ctx.targetDefending ? DEFEND_BONUS : 0) +
+    RANGE_PENALTY_PER_HEX * Math.max(0, ctx.distance - 1);
+  return w.accuracy / (w.accuracy + resistance);
+};
+
+/** Chance (0..1) that armor ignores a hit. */
+export const saveChance = (w: WeaponProfile, target: Unit): number =>
+  Math.max(0, unitType(target).armor - w.penetration) / 100;
+
+export const damagePerHit = (w: WeaponProfile, target: Unit): number => Math.min(w.damage, unitType(target).damageCap);
+
+/** Expected HP the attacker removes from the target in one turn (used for UI previews and the AI). */
+export const expectedDamage = (attacker: Unit, target: Unit, map: GameMap, targetDefending: boolean): number => {
+  const distance = hexDistance(attacker.pos, target.pos);
+  const ctx: ShotContext = { distance, targetTerrainCover: TERRAIN_COVER[terrainAt(map, target.pos)], targetDefending };
+  return weaponsInRange(attacker, distance).reduce(
+    (sum, { weapon, count }) => sum + count * hitChance(weapon, target, ctx) * (1 - saveChance(weapon, target)) * damagePerHit(weapon, target),
+    0,
+  );
+};
+
+// ---------- Order validation ----------
+
+export type OrderCheck = { ok: true; order: Order } | { ok: false; error: string };
+
+/**
+ * Validates an order against what the issuing side can see (`knownUnits`).
+ * The same function runs on the client (to show legal orders) and on the server (authoritative check).
+ * For moves only the destination matters: the path is replaced by the canonical cheapest path.
+ */
+export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<string>, unit: Unit, order: Order): OrderCheck => {
+  if (unit.hp <= 0) return { ok: false, error: 'Юнит уничтожен' };
+  switch (order.kind) {
+    case 'defend':
+      return { ok: true, order: { kind: 'defend' } };
+    case 'move': {
+      const dest = order.path[order.path.length - 1];
+      if (!dest) return { ok: false, error: 'Пустой путь' };
+      const path = pathTo(reachableHexes(map, knownUnits, unit), dest);
+      if (!path) return { ok: false, error: 'Гекс недостижим' };
+      return { ok: true, order: { kind: 'move', path } };
+    }
+    case 'attack': {
+      const target = knownUnits.find((u) => u.id === order.targetId);
+      if (!target || target.side === unit.side || target.hp <= 0) return { ok: false, error: 'Нет такой цели' };
+      if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Цель не видна' };
+      if (weaponsInRange(unit, hexDistance(unit.pos, target.pos)).length === 0) return { ok: false, error: 'Цель вне досягаемости' };
+      return { ok: true, order: { kind: 'attack', targetId: target.id } };
+    }
+    default:
+      return { ok: false, error: 'Неизвестный приказ' };
+  }
+};

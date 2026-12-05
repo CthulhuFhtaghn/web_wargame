@@ -1,0 +1,95 @@
+:root {
+  --bg: #15181c; --panel: #1f242b; --panel2: #262c34; --line: #343b45; --text: #e4e6ea; --muted: #8b93a0;
+  --blue: #4f8fe0; --blue-dark: #284f80; --red: #d9534f; --red-dark: #7a2422; --gold: #e3b341; --green: #5fbf6a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+body { display: flex; flex-direction: column; }
+button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 6px 12px; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+button.primary.waiting { background: var(--panel2); border-color: var(--gold); color: var(--gold); }
+button.ghost { background: transparent; }
+button.active { border-color: var(--gold); color: var(--gold); }
+
+#topbar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#topbar .title { font-weight: 700; font-size: 16px; }
+#topbar .title span { color: var(--muted); font-weight: 500; margin-left: 8px; }
+#topbar .spacer { flex: 1; }
+#slots { display: flex; gap: 8px; }
+.chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+.chip.me { border-color: var(--blue); color: var(--text); }
+.chip.ready { color: var(--green); border-color: var(--green); }
+.conn { font-size: 12px; color: var(--muted); }
+.conn.ok { color: var(--green); }
+.conn.bad { color: var(--red); }
+
+main { flex: 1; display: flex; min-height: 0; }
+#map-wrap { flex: 1; overflow: auto; position: relative; background: #0f1215; }
+#map { display: block; margin: 30px auto 10px; user-select: none; }
+#side { width: 340px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); }
+.panel { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.panel h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.panel h2 { margin: 0 0 2px; font-size: 17px; }
+.muted { color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
+.stat { background: var(--panel2); border-radius: 6px; padding: 5px 8px; }
+.stat b { display: block; font-size: 15px; }
+.stat span { font-size: 11px; color: var(--muted); }
+.hpbar { height: 8px; background: #3a1d1d; border-radius: 4px; overflow: hidden; margin: 6px 0 2px; }
+.hpbar > div { height: 100%; background: var(--green); }
+table.weapons { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
+table.weapons th { text-align: left; color: var(--muted); font-weight: 500; padding: 2px 4px; }
+table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.order-line { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--panel2); font-size: 13px; }
+.preview { margin-top: 8px; padding: 6px 8px; border-radius: 6px; border: 1px dashed var(--red); font-size: 13px; }
+.abil { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--gold); color: var(--gold); margin: 2px 4px 0 0; }
+
+.unit-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.unit-row:hover { background: var(--panel2); }
+.unit-row.sel { background: var(--blue-dark); }
+.unit-row .nm { flex: 1; }
+.unit-row .ord { font-size: 12px; color: var(--muted); }
+.unit-row .ord.has { color: var(--gold); }
+.unit-row.locked { opacity: .55; cursor: default; }
+
+#log { font-size: 12px; max-height: 260px; overflow-y: auto; }
+#log div { padding: 2px 0; border-bottom: 1px solid #2a3038; }
+#log .bad { color: #f08a86; }
+#log .good { color: #8fd39a; }
+
+#toast { position: sticky; left: 50%; bottom: 14px; transform: translateX(-50%); display: inline-block; background: var(--red-dark); color: #fff; padding: 6px 12px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#toast.show { opacity: 1; }
+#hint { position: absolute; top: 8px; left: 12px; font-size: 12px; color: var(--muted); pointer-events: none; }
+
+#overlay { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
+#overlay[hidden] { display: none; }
+#overlay .box { background: var(--panel); padding: 28px 36px; border-radius: 10px; text-align: center; border: 1px solid var(--line); }
+#overlay h1 { margin: 0 0 14px; }
+
+/* Map */
+.hex { stroke: #0c0f12; stroke-width: 1; }
+.hex.t-plain { fill: #5b6b45; }
+.hex.t-forest { fill: #35502f; }
+.hex.t-hills { fill: #7d6e4c; }
+.hex.t-water { fill: #2d5874; }
+.fog { fill: #000; opacity: .45; pointer-events: none; }
+.reach { fill: #fff; opacity: .16; pointer-events: none; }
+.hover-path { fill: none; stroke: #fff; stroke-width: 3; stroke-dasharray: 2 5; stroke-linecap: round; pointer-events: none; opacity: .8; }
+.counter { cursor: pointer; }
+.counter .body { stroke: #0b0d10; stroke-width: 1.5; }
+.counter.players .body { fill: #c9dcf5; }
+.counter.monsters .body { fill: #f3c3bf; }
+.counter .sym { fill: none; stroke: #1b2230; stroke-width: 1.6; }
+.counter .symfill { fill: #1b2230; }
+.counter .lbl { font-size: 9px; font-weight: 700; fill: #1b2230; text-anchor: middle; }
+.counter.locked { opacity: .9; }
+.counter.selected .body { stroke: var(--gold); stroke-width: 3; }
+.counter .targetable { fill: none; stroke: var(--red); stroke-width: 2.5; stroke-dasharray: 4 3; }
+.order-move { fill: none; stroke: #f0d060; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.order-attack { fill: none; stroke: #ff5a4e; stroke-width: 2.5; stroke-dasharray: 7 5; pointer-events: none; }
+.order-badge { fill: #f0d060; stroke: #0b0d10; }
+.hex-hit { fill: transparent; }
+.trail { fill: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 1 6; stroke-linecap: round; opacity: .45; pointer-events: none; }

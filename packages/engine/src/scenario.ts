@@ -61,6 +61,8 @@ const MONSTER_UNITS: Placement[] = [
   ['carapaceCrawlers', 13, 3, null],
   ['carapaceCrawlers', 13, 7, null],
   ['hermitTank', 14, 6, null],
+  // Test: an enemy right next to Infantry Battalion #1, to try fire and assault on turn 1.
+  ['crawlers', 3, 2, null],
 ];
 
 

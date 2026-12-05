@@ -3,7 +3,7 @@ import {
   reachableHexes, unitType, validateOrder, weaponsInRange,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type Unit,
 } from '@wargame/engine';
-import { ServerLink } from './net.ts';
+import { LocalLink, OFFLINE, ServerLink } from './net.ts';
 import { hexCenter, hexCorners, mapPixelSize, symbolSvg } from './hexdraw.ts';
 
 // ---------- Client state (never authoritative: the server decides) ----------
@@ -16,18 +16,22 @@ let hoverKey: string | null = null;
 /** Every unit we've ever seen, so the log can name destroyed or hidden units. */
 const knownUnits = new Map<string, Unit>();
 
-const token = localStorage.getItem('wg-token') ?? crypto.randomUUID();
-localStorage.setItem('wg-token', token);
-const playerName = localStorage.getItem('wg-name') ?? `Игрок ${token.slice(0, 4)}`;
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage may be unavailable */ } },
+};
+const token = store.get('wg-token') ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
+store.set('wg-token', token);
+const playerName = OFFLINE ? 'Вы' : store.get('wg-name') ?? `Игрок ${token.slice(0, 4)}`;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const svg = document.getElementById('map') as unknown as SVGSVGElement;
 
-const link = new ServerLink(
+const link = new (OFFLINE ? LocalLink : ServerLink)(
   onServerMessage,
   (ok) => {
     const c = $('conn');
-    c.textContent = ok ? 'онлайн' : 'нет связи с сервером…';
+    c.textContent = OFFLINE ? 'офлайн-режим: сервер в этой вкладке' : ok ? 'онлайн' : 'нет связи с сервером…';
     c.className = 'conn ' + (ok ? 'ok' : 'bad');
   },
   () => link.send({ t: 'join', token, name: playerName }),
@@ -345,7 +349,20 @@ function renderTopbar() {
 }
 
 $('ready').addEventListener('click', () => link.send({ t: 'ready', ready: !myReady() }));
-$('restart').addEventListener('click', () => { if (confirm('Начать бой заново для всех игроков?')) link.send({ t: 'restart' }); });
+// Two-click confirmation (browser confirm() is blocked in some embeds).
+let restartArmed = 0;
+$('restart').addEventListener('click', () => {
+  const btn = $('restart');
+  if (Date.now() - restartArmed < 3000) {
+    restartArmed = 0;
+    btn.textContent = 'Новый бой';
+    link.send({ t: 'restart' });
+  } else {
+    restartArmed = Date.now();
+    btn.textContent = 'Точно? Нажмите ещё раз';
+    setTimeout(() => { if (restartArmed && Date.now() - restartArmed >= 3000) { restartArmed = 0; btn.textContent = 'Новый бой'; } }, 3100);
+  }
+});
 
 function render() {
   renderTopbar();

@@ -1,4 +1,8 @@
 import type { ClientMessage, ServerMessage } from '@wargame/engine';
+import { BattleRoom } from '../../server/src/room.ts';
+
+/** Offline build: the authoritative server runs inside this tab (no network). */
+export const OFFLINE = import.meta.env.VITE_OFFLINE === '1';
 
 /** WebSocket link to the authoritative server, with auto-reconnect. */
 export class ServerLink {
@@ -32,5 +36,23 @@ export class ServerLink {
   send(m: ClientMessage) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
     else this.queue.push(m);
+  }
+}
+
+/**
+ * Same interface as ServerLink, but talks to a BattleRoom running in this tab.
+ * Messages still go through JSON, so the client code path is identical to the online one.
+ */
+export class LocalLink {
+  private handlers: ReturnType<BattleRoom['connect']>;
+
+  constructor(onMessage: (m: ServerMessage) => void, onStatus: (connected: boolean) => void, onOpen: () => void) {
+    const room = new BattleRoom();
+    this.handlers = room.connect({ send: (m) => queueMicrotask(() => onMessage(JSON.parse(JSON.stringify(m)))) });
+    queueMicrotask(() => { onStatus(true); onOpen(); });
+  }
+
+  send(m: ClientMessage) {
+    this.handlers.onMessage(JSON.stringify(m));
   }
 }

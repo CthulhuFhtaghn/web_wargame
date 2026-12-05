@@ -1,6 +1,6 @@
 import {
-  canCommand, createDemoBattle, eventsFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
-  type ClientMessage, type GameState, type Order, type ServerMessage, type SlotStatus, type TurnEvent,
+  canCommand, createDemoBattle, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
+  type ClientMessage, type GameState, type Order, type ServerMessage, type SlotStatus, type TurnRecord,
 } from '@wargame/engine';
 
 export interface Connection {
@@ -24,7 +24,8 @@ export class BattleRoom {
   private ready = new Set<string>();
   /** Slot each token held last, so a reconnecting player gets it back. */
   private lastSlot = new Map<string, string>();
-  private lastTurn: TurnEvent[] | null = null;
+  /** Resolved turns as the players' side saw them (for replays and unit histories). */
+  private history: TurnRecord[] = [];
 
   connect(conn: Connection) {
     return {
@@ -113,14 +114,14 @@ export class BattleRoom {
     const { state, events } = resolveTurn(before);
     this.state = state;
     // Only the players' side has humans for now; monsters' view of events is never sent.
-    this.lastTurn = eventsFor(events, state, 'players', before);
+    this.history.push(turnRecordFor(events, before, state, 'players'));
     this.ready.clear();
   }
 
   private restart() {
     this.state = createDemoBattle();
     this.ready.clear();
-    this.lastTurn = null;
+    this.history = [];
     this.broadcast();
   }
 
@@ -128,7 +129,7 @@ export class BattleRoom {
     const slots = this.slotStatus();
     for (const p of this.players) {
       // Every player is on the players' side for now; spectators get the same view.
-      p.conn.send({ t: 'state', view: viewFor(this.state, 'players'), slots, lastTurn: this.lastTurn });
+      p.conn.send({ t: 'state', view: viewFor(this.state, 'players'), slots, history: this.history });
     }
   }
 }

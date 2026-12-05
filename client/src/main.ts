@@ -1,7 +1,7 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
-  type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type Unit,
+  type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
 import { hexCenter, hexCorners, mapPixelSize, symbolSvg } from './hexdraw.ts';
@@ -10,7 +10,8 @@ import { hexCenter, hexCorners, mapPixelSize, symbolSvg } from './hexdraw.ts';
 let view: GameView | null = null;
 let slots: SlotStatus[] = [];
 let mySlot: string | null = null;
-let lastTurn: TurnEvent[] | null = null;
+let history: TurnRecord[] = [];
+const lastRecord = () => history[history.length - 1] as TurnRecord | undefined;
 let selectedId: string | null = null;
 /** A selected hex (terrain info); mutually exclusive with selectedId. */
 let selectedHex: string | null = null;
@@ -20,6 +21,9 @@ let hoverKey: string | null = null;
 let panX = 0, panY = 0, zoom = 1;
 let panMoved = false;
 let centred = false;
+let historyLoaded = false;
+/** Turn replay in progress (the map then shows replay.units instead of view.units). */
+let replay: Replay | null = null;
 /** Every unit we've ever seen, so the log can name destroyed or hidden units. */
 const knownUnits = new Map<string, Unit>();
 
@@ -52,8 +56,12 @@ function onServerMessage(m: ServerMessage) {
     case 'state':
       view = m.view;
       slots = m.slots;
-      lastTurn = m.lastTurn;
+      const newTurns = historyLoaded && m.history.length > history.length;
+      history = m.history;
+      historyLoaded = true;
+      for (const r of history) for (const u of r.start) if (!knownUnits.has(u.id)) knownUnits.set(u.id, u);
       for (const u of view.units) knownUnits.set(u.id, u);
+      if (newTurns) startReplay(lastRecord()!);
       if (selectedId && !view.units.some((u) => u.id === selectedId)) selectUnit(null);
       render();
       break;
@@ -127,7 +135,7 @@ function renderMap() {
   }
   const visible = new Set(view.visible);
   const sel = selected();
-  const selMine = sel && mine(sel) && canIssue();
+  const selMine = !replay && sel && mine(sel) && canIssue();
   const reach = selMine ? reachFor(sel) : null;
   const targets = new Set(selMine ? targetsFor(sel).map((t) => t.id) : []);
 
@@ -148,10 +156,10 @@ function renderMap() {
   }
 
   // Trails of last turn's movement
-  for (const e of lastTurn ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
+  if (!replay) for (const e of lastRecord()?.events ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
 
   // Existing orders of our side
-  for (const [id, order] of Object.entries(view.orders)) {
+  for (const [id, order] of replay ? [] : Object.entries(view.orders)) {
     const u = unitById(id);
     if (!u) continue;
     if (order.kind === 'move') html += polyline([u.pos, ...order.path], 'order-move', 'arrow-move');
@@ -169,19 +177,22 @@ function renderMap() {
 
   // Units
   // Units: stacks are drawn fanned out, the selected unit on top.
+  const drawn = replay ? [...replay.units.values()] : view.units;
   const stacks = new Map<string, Unit[]>();
-  for (const u of view.units) stacks.set(hexKey(u.pos), [...(stacks.get(hexKey(u.pos)) ?? []), u]);
+  for (const u of drawn) stacks.set(hexKey(u.pos), [...(stacks.get(hexKey(u.pos)) ?? []), u]);
   for (const [k, here] of stacks) {
     const ordered = [...here.filter((u) => u.id !== selectedId), ...here.filter((u) => u.id === selectedId)];
     ordered.forEach((u, i) => {
       const off = (i - (ordered.length - 1)) * 8; // top unit at the hex centre, the rest peek out up-left
-      html += counterSvg(u, u.id === selectedId, targets.has(u.id), off);
+      html += counterSvg(u, u.id === selectedId, targets.has(u.id), off, replay?.at.get(u.id), replay?.opacity.get(u.id));
     });
     if (here.length > 1) {
       const { x, y } = hexCenter(parseHexKey(k));
       html += `<g transform="translate(${x - 24},${y + 10})"><circle class="stack-badge" r="8"/><text class="stack-num" y="3.5">${here.length}</text></g>`;
     }
   }
+
+  if (replay) html += replay.fx;
 
   // Invisible hit areas on top for clicks/hover
   for (const k of Object.keys(view.map.tiles)) html += `<polygon class="hex-hit" data-hex="${k}" points="${hexCorners(parseHexKey(k))}"/>`;
@@ -202,21 +213,21 @@ function polyline(hexes: Hex[], cls: string, marker?: string, shorten = false) {
   return `<polyline class="${cls}" points="${d}" ${marker ? `marker-end="url(#${marker})"` : ''}/>`;
 }
 
-function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0) {
+function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0, at?: { x: number; y: number }, opacity = 1) {
   const t = unitType(u);
-  const c = hexCenter(u.pos);
-  const x = c.x + offset, y = c.y + offset;
+  const c = at ?? hexCenter(u.pos);
+  const x = c.x + (at ? 0 : offset), y = c.y + (at ? 0 : offset);
   const hpFrac = u.hp / t.hp;
   const hpColor = hpFrac > 0.6 ? '#5fbf6a' : hpFrac > 0.3 ? '#e3b341' : '#d9534f';
-  const order = view!.orders[u.id];
+  const order = replay ? undefined : view!.orders[u.id];
   const cls = ['counter', u.side, isSel ? 'selected' : '', u.side === 'players' && !mine(u) ? 'locked' : ''].join(' ');
-  let s = `<g class="${cls}" transform="translate(${x},${y})">`;
+  let s = `<g class="${cls}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" opacity="${opacity.toFixed(2)}">`;
   if (targetable) s += '<circle class="targetable" r="28"/>';
   s += '<rect class="body" x="-22" y="-18" width="44" height="34" rx="4"/>';
   s += `<g transform="translate(0,-6)">${symbolSvg(t.symbol)}</g>`;
   s += `<text class="lbl" y="11">${t.short}</text>`;
   s += `<rect x="-20" y="12.5" width="40" height="3" fill="#3a1d1d"/><rect x="-20" y="12.5" width="${(40 * hpFrac).toFixed(1)}" height="3" fill="${hpColor}"/>`;
-  if (!order && u.side === view!.side) s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
+  if (!order && !replay && u.side === view!.side) s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
   else if (order) s += '<circle class="order-badge" cx="18" cy="-15" r="4"/>';
   return s + '</g>';
 }
@@ -237,7 +248,7 @@ function hillsDeco(h: Hex) {
 // (cycling through a stack), or drop the selection on an empty hex. Right button drags the map.
 svg.addEventListener('click', (e) => {
   const k = (e.target as Element).getAttribute('data-hex');
-  if (!view || !k || panMoved) return;
+  if (!view || !k || panMoved || replay) return;
   const here = unitsAt(k);
   const sel = selected();
 
@@ -353,6 +364,40 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- Side panels ----------
+const BLOCK_RU = { zoc: 'зона контроля противника', occupied: 'путь перекрыт противником', full: 'гекс переполнен' } as const;
+const FAIL_RU = { outOfRange: 'цель вне досягаемости', notVisible: 'цель не видна', targetGone: 'цели больше нет' } as const;
+let historyOpen = false;
+
+/** One line of a unit's history, written from that unit's point of view. */
+function historyLine(id: string, e: TurnEvent): string | null {
+  switch (e.type) {
+    case 'move': return e.unitId === id ? `движение на ${e.path.length} гекс.` : null;
+    case 'moveBlocked': return e.unitId === id ? `<span class="muted">остановлен: ${BLOCK_RU[e.reason]}</span>` : null;
+    case 'destroyed': return e.unitId === id ? '<b class="bad">уничтожен</b>' : null;
+    case 'attackFailed': return e.attackerId === id ? `<span class="muted">атака по «${label(e.targetId)}» сорвана: ${FAIL_RU[e.reason]}</span>` : null;
+    case 'attack':
+      if (e.attackerId === id)
+        return `<span class="good">${e.returnFire ? 'ответный огонь' : 'атака'} по «${label(e.targetId)}»: нанёс <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} попад., ${e.saved} отбито)</span>`;
+      if (e.targetId === id)
+        return `<span class="bad">получил <b>${e.damage}</b> урона от «${label(e.attackerId)}»${e.returnFire ? ' (ответный огонь)' : ''}</span>`;
+      return null;
+  }
+}
+
+function unitHistoryHtml(id: string): string {
+  const turns = history
+    .map((r) => ({ turn: r.turn, lines: r.events.map((e) => historyLine(id, e)).filter((x): x is string => !!x) }))
+    .filter((t) => t.lines.length)
+    .reverse();
+  const block = (t: { turn: number; lines: string[] }) => `<div class="hist-turn"><div class="hist-h">Ход ${t.turn}</div>${t.lines.map((l) => `<div>${l}</div>`).join('')}</div>`;
+  const last = lastRecord();
+  let html = '<h3 class="hist-title">История</h3>';
+  if (!last) return html + '<div class="muted">Пока ходов не было.</div>';
+  html += turns[0]?.turn === last.turn ? block(turns[0]) : `<div class="muted">Ход ${last.turn}: без событий (оборона на месте)</div>`;
+  const older = turns.filter((t) => t.turn !== last.turn);
+  if (older.length) html += `<details ${historyOpen ? 'open' : ''}><summary>Вся история (${older.length} ${older.length === 1 ? 'ход' : 'ходов'} ранее)</summary>${older.map(block).join('')}</details>`;
+  return html;
+}
 function orderText(o: Order | undefined): string {
   if (!o) return 'оборона';
   if (o.kind === 'move') return `движение на ${o.path.length} гекс.`;
@@ -424,8 +469,11 @@ function renderUnitPanel() {
       }
     }
   }
+  html += unitHistoryHtml(u.id);
   el.innerHTML = html;
   el.querySelector('[data-act=clear]')?.addEventListener('click', () => issue(u, null));
+  const det = el.querySelector('details');
+  det?.addEventListener('toggle', () => { historyOpen = det.open; });
 }
 
 function renderUnitList() {
@@ -447,16 +495,19 @@ function renderUnitList() {
 
 function renderLog() {
   const el = $('log');
-  if (!lastTurn) { el.innerHTML = '<div class="muted">Пока ходов не было.</div>'; return; }
-  if (!lastTurn.length) { el.innerHTML = '<div class="muted">Ничего не произошло.</div>'; return; }
+  const rec = lastRecord();
+  $('replay-btn').hidden = !rec || !!replay;
+  if (!rec) { el.innerHTML = '<div class="muted">Пока ходов не было.</div>'; return; }
+  if (replay) { el.innerHTML = '<div class="muted">Идёт повтор хода…</div>'; return; }
+  if (!rec.events.length) { el.innerHTML = '<div class="muted">Ничего не произошло.</div>'; return; }
   const ownSide = (id: string) => knownUnits.get(id)?.side === view?.side;
-  el.innerHTML = lastTurn
+  el.innerHTML = rec.events
     .map((e) => {
       switch (e.type) {
         case 'move': return `<div>${label(e.unitId)}: движение на ${e.path.length} гекс.</div>`;
-        case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: движение остановлено, ${{ zoc: 'зона контроля противника', occupied: 'гекс занят противником', full: 'гекс переполнен' }[e.reason]}</div>`;
+        case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: движение остановлено, ${BLOCK_RU[e.reason]}</div>`;
         case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} → ${label(e.targetId)}${e.returnFire ? ' (ответный огонь)' : ''}: ${e.shots} выстр., ${e.hits} попад., ${e.saved} отбито бронёй, урон <b>${e.damage}</b></div>`;
-        case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: атака сорвана, ${{ outOfRange: 'цель вне досягаемости', notVisible: 'цель не видна', targetGone: 'цели больше нет' }[e.reason]}</div>`;
+        case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: атака сорвана, ${FAIL_RU[e.reason]}</div>`;
         case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: уничтожен</b></div>`;
       }
     })
@@ -496,6 +547,136 @@ $('restart').addEventListener('click', () => {
     setTimeout(() => { if (restartArmed && Date.now() - restartArmed >= 3000) { restartArmed = 0; btn.textContent = 'Новый бой'; } }, 3100);
   }
 });
+
+// ---------- Turn replay ----------
+// The server sends the resolved turn as an event log; the client only plays it back, one event at a time.
+interface Replay {
+  units: Map<string, Unit>;
+  /** Pixel positions overriding hex positions (units in motion). */
+  at: Map<string, { x: number; y: number }>;
+  opacity: Map<string, number>;
+  /** Extra SVG drawn on top of units for the current frame (lines, damage numbers). */
+  fx: string;
+  raf: number;
+}
+interface Step { dur: number; caption: string; frame?: (t: number) => void; end?: () => void }
+
+const lerp = (a: { x: number; y: number }, b: { x: number; y: number }, t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+
+function floater(p: { x: number; y: number }, text: string, cls: string, t: number, dy = 0) {
+  const op = t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25;
+  return `<text class="fl ${cls}" x="${p.x.toFixed(1)}" y="${(p.y - 26 + dy - 16 * t).toFixed(1)}" opacity="${op.toFixed(2)}">${text}</text>`;
+}
+
+function startReplay(rec: TurnRecord) {
+  stopReplay();
+  const r: Replay = { units: new Map(rec.start.map((u) => [u.id, structuredClone(u)])), at: new Map(), opacity: new Map(), fx: '', raf: 0 };
+  const posOf = (id: string) => r.at.get(id) ?? (r.units.get(id) ? hexCenter(r.units.get(id)!.pos) : null);
+  const steps: Step[] = [];
+
+  for (const e of rec.events) {
+    switch (e.type) {
+      case 'move': {
+        let prev = e.from;
+        for (const h of e.path) {
+          const from = prev;
+          prev = h;
+          steps.push({
+            dur: 230, caption: `${label(e.unitId)}: движение`,
+            frame: (t) => r.at.set(e.unitId, lerp(hexCenter(from), hexCenter(h), ease(t))),
+            end: () => { const u = r.units.get(e.unitId); if (u) u.pos = h; r.at.delete(e.unitId); },
+          });
+        }
+        steps.push({ dur: 150, caption: `${label(e.unitId)}: движение` });
+        break;
+      }
+      case 'moveBlocked':
+        steps.push({
+          dur: 700, caption: `${label(e.unitId)}: движение остановлено, ${BLOCK_RU[e.reason]}`,
+          frame: (t) => { const p = posOf(e.unitId); r.fx = p ? floater(p, 'стоп', 'fl-stop', t) : ''; },
+        });
+        break;
+      case 'attack': {
+        let applied = false;
+        const own = knownUnits.get(e.attackerId)?.side === view?.side;
+        steps.push({
+          dur: 1100,
+          caption: `${label(e.attackerId)} ${e.returnFire ? 'отвечает огнём по' : '→'} ${label(e.targetId)}: ${e.hits} попад. из ${e.shots}, ${e.saved} отбито бронёй, урон ${e.damage}`,
+          frame: (t) => {
+            const a = posOf(e.attackerId), b = posOf(e.targetId);
+            if (!a || !b) { r.fx = ''; return; }
+            let fx = `<line class="fire-line ${own ? 'own' : 'enemy'}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" opacity="${t < 0.8 ? 0.9 : (1 - t) * 4.5}"/>`;
+            if (t < 0.35) { const p = lerp(a, b, t / 0.35); fx += `<circle class="shell" cx="${p.x}" cy="${p.y}" r="4"/>`; }
+            else {
+              const tt = (t - 0.35) / 0.65;
+              if (!applied) { applied = true; const u = r.units.get(e.targetId); if (u) u.hp = Math.max(0, u.hp - e.damage); }
+              fx += `<circle class="burst" cx="${b.x}" cy="${b.y}" r="${(8 + 18 * tt).toFixed(1)}" opacity="${(1 - tt).toFixed(2)}"/>`;
+              fx += floater(b, e.damage > 0 ? `−${e.damage}` : 'мимо', e.damage > 0 ? 'fl-dmg' : 'fl-miss', tt);
+              if (e.damage > 0) fx += floater(a, `нанёс ${e.damage}`, 'fl-dealt', tt, -4);
+            }
+            r.fx = fx;
+          },
+          end: () => {
+            if (!applied) { const u = r.units.get(e.targetId); if (u) u.hp = Math.max(0, u.hp - e.damage); }
+            r.fx = '';
+          },
+        });
+        break;
+      }
+      case 'attackFailed':
+        steps.push({
+          dur: 700, caption: `${label(e.attackerId)}: атака сорвана, ${FAIL_RU[e.reason]}`,
+          frame: (t) => { const p = posOf(e.attackerId); r.fx = p ? floater(p, 'нет цели', 'fl-stop', t) : ''; },
+        });
+        break;
+      case 'destroyed':
+        steps.push({
+          dur: 900, caption: `${label(e.unitId)}: уничтожен`,
+          frame: (t) => { r.opacity.set(e.unitId, 1 - t); const p = posOf(e.unitId); r.fx = p ? floater(p, 'уничтожен', 'fl-dmg', t) : ''; },
+          end: () => { r.units.delete(e.unitId); r.fx = ''; },
+        });
+        break;
+    }
+  }
+
+  // Keep long turns watchable: speed up so the whole replay takes at most ~25 s.
+  const total = steps.reduce((a, s) => a + s.dur, 0);
+  const speed = Math.max(1, total / 25000);
+  let i = 0;
+  let stepStart = performance.now();
+  replay = r;
+  selectUnit(null);
+  $('replay-bar').hidden = false;
+  render();
+  const tick = (now: number) => {
+    if (replay !== r) return;
+    while (i < steps.length && now - stepStart >= steps[i].dur / speed) {
+      steps[i].frame?.(1);
+      steps[i].end?.();
+      stepStart += steps[i].dur / speed;
+      i++;
+    }
+    if (i >= steps.length) return stopReplay();
+    const step = steps[i];
+    step.frame?.(Math.min(1, (now - stepStart) / (step.dur / speed)));
+    $('replay-caption').textContent = `Ход ${rec.turn}: ${step.caption}`;
+    renderMap();
+    r.raf = requestAnimationFrame(tick);
+  };
+  r.raf = requestAnimationFrame(tick);
+}
+
+function stopReplay() {
+  if (!replay) return;
+  cancelAnimationFrame(replay.raf);
+  replay = null;
+  $('replay-bar').hidden = true;
+  render();
+}
+
+$('replay-skip').addEventListener('click', stopReplay);
+$('replay-btn').addEventListener('click', () => { const r = lastRecord(); if (r) startReplay(r); });
 
 function render() {
   renderTopbar();

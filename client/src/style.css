@@ -107,3 +107,26 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 .order-line { display: flex; align-items: center; gap: 6px; }
 .order-line b { flex: 1; }
 button.x { padding: 0 8px; line-height: 22px; font-size: 12px; }
+
+/* Replay */
+#replay-bar { position: absolute; z-index: 3; left: 50%; top: 10px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; background: rgba(20,24,30,.92); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px 6px 14px; max-width: 90%; }
+#replay-bar[hidden] { display: none; }
+#replay-caption { font-size: 13px; }
+.fire-line { stroke-width: 2.5; stroke-dasharray: 6 4; pointer-events: none; }
+.fire-line.own { stroke: #f0d060; }
+.fire-line.enemy { stroke: #ff5a4e; }
+.shell { fill: #fff3b0; pointer-events: none; }
+.burst { fill: none; stroke: #ffb347; stroke-width: 3; pointer-events: none; }
+.fl { font-size: 15px; font-weight: 800; text-anchor: middle; paint-order: stroke; stroke: #0b0d10; stroke-width: 3px; pointer-events: none; }
+.fl-dmg { fill: #ff6b61; }
+.fl-miss { fill: #c9ced6; font-size: 13px; }
+.fl-dealt { fill: #f0d060; font-size: 12px; }
+.fl-stop { fill: #c9ced6; font-size: 12px; }
+.log-h { display: flex; align-items: center; justify-content: space-between; }
+button.small { font-size: 11px; padding: 2px 8px; text-transform: none; letter-spacing: 0; }
+.hist-title { margin-top: 14px !important; }
+.hist-turn { font-size: 12px; padding: 4px 0; border-top: 1px solid #2a3038; }
+.hist-h { color: var(--muted); font-size: 11px; }
+details summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.good { color: #8fd39a; }
+.bad { color: #f08a86; }

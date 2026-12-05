@@ -1,14 +1,14 @@
 import { hexDistance, hexKey, type Hex } from './hex.ts';
-import { TERRAIN_COVER } from './data.ts';
-import { createRng, type Rng } from './rng.ts';
+import { MOVE_COST, TERRAIN_COVER } from './data.ts';
+import { createRng } from './rng.ts';
 import {
-  damagePerHit, hasAbility, stackLimit, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
+  damagePerHit, hasAbility, stackLimit, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
 
 /**
  * Resolves one simultaneous turn (WEGO): all orders in `state.orders` are executed together.
- * 1. Movement, one hex per step for every moving unit, in random order within a step.
+ * 1. Movement on a shared timeline (faster units arrive first), partial moves when blocked.
  * 2. Fire: every attack (and return fire) uses health from the start of the fire phase,
  *    damage is applied at the end, so both sides shoot "at the same time".
  * Pure function: returns a new state, never mutates the input.
@@ -21,41 +21,53 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   const orderOf = (u: Unit): Order | undefined => state.orders[u.id];
 
   // ---------- 1. Movement ----------
+  // Every step of every path gets an arrival time: MP spent so far / unit MP (fraction of the turn).
+  // Steps are executed in time order, so faster units get to a contested hex first;
+  // on equal time the unit with more MP wins, then a random tie-break.
+  // A unit whose next step became impossible stops where it is (it keeps the part it already moved).
   const movers = alive()
     .map((u) => ({ unit: u, order: orderOf(u) }))
     .filter((m): m is { unit: Unit; order: Extract<Order, { kind: 'move' }> } => m.order?.kind === 'move')
-    .map((m) => ({ unit: m.unit, path: m.order.path, from: m.unit.pos, done: false, travelled: [] as Hex[] }));
+    .map((m) => ({
+      unit: m.unit, path: m.order.path, from: m.unit.pos, done: false, travelled: [] as Hex[],
+      blocked: null as Extract<TurnEvent, { type: 'moveBlocked' }> | null, tie: rng.next(), firstTime: Infinity,
+    }));
 
-  const maxSteps = Math.max(0, ...movers.map((m) => m.path.length));
-  for (let step = 0; step < maxSteps; step++) {
-    for (const m of shuffle(movers, rng)) {
-      if (m.done) continue;
-      const next = m.path[step];
-      if (!next) { m.done = true; continue; }
-      const units = alive();
-      const there = units.filter((u) => u.id !== m.unit.id && hexKey(u.pos) === hexKey(next));
-      const zoc = zocHexes(units, m.unit.side);
-      const enemyThere = there.some((u) => u.side !== m.unit.side);
-      if (enemyThere || there.length >= stackLimit(state.map, next)) {
-        events.push({ type: 'moveBlocked', unitId: m.unit.id, at: m.unit.pos, reason: enemyThere ? 'occupied' : 'full' });
-        m.done = true;
-        continue;
-      }
-      if (zoc.has(hexKey(m.unit.pos)) && zoc.has(hexKey(next)) && !hasAbility(m.unit, 'disengage')) {
-        events.push({ type: 'moveBlocked', unitId: m.unit.id, at: m.unit.pos, reason: 'zoc' });
-        m.done = true;
-        continue;
-      }
-      m.unit.pos = next;
-      m.travelled.push(next);
-      if (zoc.has(hexKey(next)) && step < m.path.length - 1) {
-        events.push({ type: 'moveBlocked', unitId: m.unit.id, at: next, reason: 'zoc' });
-        m.done = true;
-      }
-    }
+  const steps: { m: (typeof movers)[number]; index: number; time: number; mp: number }[] = [];
+  for (const m of movers) {
+    const t = unitType(m.unit);
+    let spent = 0;
+    m.path.forEach((h, index) => {
+      spent += MOVE_COST[terrainAt(state.map, h)][t.moveType];
+      steps.push({ m, index, time: spent / t.mp, mp: t.mp });
+    });
+    m.firstTime = steps.find((s) => s.m === m)?.time ?? Infinity;
   }
-  const moveEvents: TurnEvent[] = movers.filter((m) => m.travelled.length).map((m) => ({ type: 'move', unitId: m.unit.id, from: m.from, path: m.travelled }));
-  events.unshift(...moveEvents);
+  steps.sort((a, b) => a.time - b.time || b.mp - a.mp || a.m.tie - b.m.tie);
+
+  for (const { m, index } of steps) {
+    if (m.done) continue;
+    const next = m.path[index];
+    const stop = (reason: 'occupied' | 'full' | 'zoc', at: Hex) => {
+      m.blocked = { type: 'moveBlocked', unitId: m.unit.id, at, reason };
+      m.done = true;
+    };
+    const units = alive();
+    const there = units.filter((u) => u.id !== m.unit.id && hexKey(u.pos) === hexKey(next));
+    const zoc = zocHexes(units, m.unit.side);
+    const enemyThere = there.some((u) => u.side !== m.unit.side);
+    if (enemyThere || there.length >= stackLimit(state.map, next)) { stop(enemyThere ? 'occupied' : 'full', m.unit.pos); continue; }
+    if (zoc.has(hexKey(m.unit.pos)) && zoc.has(hexKey(next)) && !hasAbility(m.unit, 'disengage')) { stop('zoc', m.unit.pos); continue; }
+    m.unit.pos = next;
+    m.travelled.push(next);
+    if (index === m.path.length - 1) m.done = true;
+    else if (zoc.has(hexKey(next))) stop('zoc', next);
+  }
+  // Events in the order units started moving: each move followed by why it stopped early.
+  for (const m of [...movers].sort((a, b) => a.firstTime - b.firstTime || a.tie - b.tie)) {
+    if (m.travelled.length) events.push({ type: 'move', unitId: m.unit.id, from: m.from, path: m.travelled });
+    if (m.blocked) events.push(m.blocked);
+  }
 
   // ---------- 2. Fire ----------
   const startHp = new Map(state.units.map((u) => [u.id, u.hp]));
@@ -140,13 +152,4 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   if (!state.units.some((u) => u.side === 'monsters')) state.status = 'won';
   else if (!state.units.some((u) => u.side === 'players')) state.status = 'lost';
   return { state, events };
-};
-
-const shuffle = <T>(arr: T[], rng: Rng): T[] => {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rng.next() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
 };

@@ -16,11 +16,12 @@
       <button id="ready" class="primary">Завершить приказы</button>
     </header>
     <main>
-      <section id="map-wrap"><svg id="map"></svg><div id="toast"></div><div id="hint"></div></section>
+      <section id="map-wrap"><svg id="map"></svg><div id="toast"></div><div id="hint"></div>
+        <div id="replay-bar" hidden><span id="replay-caption"></span><button id="replay-skip">Пропустить</button></div></section>
       <aside id="side">
         <div id="unit-panel" class="panel"></div>
         <div class="panel"><h3>Ваши батальоны</h3><div id="unit-list"></div></div>
-        <div class="panel"><h3>Журнал прошлого хода</h3><div id="log"></div></div>
+        <div class="panel"><h3 class="log-h">Журнал прошлого хода <button id="replay-btn" class="ghost small" hidden>▶ Повторить</button></h3><div id="log"></div></div>
       </aside>
     </main>
     <div id="overlay" hidden></div>

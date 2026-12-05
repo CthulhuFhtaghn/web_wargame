@@ -92,6 +92,39 @@ describe('movement', () => {
   });
 });
 
+describe('movement timeline', () => {
+  it('a faster unit wins a contested hex against a slower enemy', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 4, 5)]);
+    s.orders = { r: { kind: 'move', path: [{ q: 3, r: 5 }] }, m: { kind: 'move', path: [{ q: 3, r: 5 }] } };
+    const { state, events } = resolveTurn(s);
+    expect(hexKey(state.units.find((u) => u.id === 'r')!.pos)).toBe('3,5');
+    expect(hexKey(state.units.find((u) => u.id === 'm')!.pos)).toBe('4,5');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'moveBlocked', unitId: 'm', reason: 'occupied' }));
+  });
+
+  it('equal speed: one random winner', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 4, 5, 10)]);
+      s.rngState = seed;
+      s.orders = { a: { kind: 'move', path: [{ q: 3, r: 5 }] }, m: { kind: 'move', path: [{ q: 3, r: 5 }] } };
+      const { state } = resolveTurn(s);
+      expect(state.units.filter((u) => hexKey(u.pos) === '3,5')).toHaveLength(1);
+    }
+  });
+
+  it('a blocked path is followed as far as possible', () => {
+    // Recon drives 4 hexes east; a fast-arriving crawler steps onto its 4th hex first.
+    const s = openBattle([unit('r', 'recon', 'players', 0, 5), unit('m', 'crawlers', 'monsters', 5, 5)]);
+    s.orders = {
+      r: { kind: 'move', path: [{ q: 1, r: 5 }, { q: 2, r: 5 }, { q: 3, r: 5 }, { q: 4, r: 5 }] },
+      m: { kind: 'move', path: [{ q: 4, r: 5 }] },
+    };
+    const { state, events } = resolveTurn(s);
+    expect(hexKey(state.units.find((u) => u.id === 'r')!.pos)).toBe('3,5');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'move', unitId: 'r', path: [{ q: 1, r: 5 }, { q: 2, r: 5 }, { q: 3, r: 5 }] }));
+  });
+});
+
 describe('turn resolution', () => {
   it('is deterministic for the same seed', () => {
     const s = createDemoBattle(7);

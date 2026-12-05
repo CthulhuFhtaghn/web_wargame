@@ -105,7 +105,13 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 #hex-menu button.enemy .mi-kind { color: #f08a86; }
 #hex-menu button.own .mi-kind { color: #8fb8ef; }
 .order-sum { font-size: 13px; margin: 4px 2px; }
-.order-opt { display: flex; gap: 6px; align-items: baseline; margin: 4px 0; font-size: 13px; cursor: pointer; }
+.order-opt { display: flex; gap: 8px; align-items: center; margin: 4px 0; font-size: 13px; }
+.order-opt label { cursor: pointer; display: flex; gap: 6px; align-items: center; }
+button.help { width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 20px; color: var(--muted); }
+body.mobile button.help { width: 30px; height: 30px; line-height: 28px; }
+#hex-menu .info { padding: 8px 12px; max-width: 320px; font-size: 13px; }
+#hex-menu .info ul { margin: 6px 0 0; padding-left: 18px; }
+#hex-menu .info li { margin: 3px 0; }
 .order-assault { stroke-width: 5 !important; stroke-dasharray: none !important; }
 .order-line { display: flex; align-items: center; gap: 6px; }
 .order-line b { flex: 1; }

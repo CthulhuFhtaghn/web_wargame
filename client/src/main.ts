@@ -415,6 +415,25 @@ function openMenu(k: string, x: number, y: number) {
   menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
 }
+const ASSAULT_HELP = `<div class="info"><b>Assault</b>
+  <ul>
+    <li>Only against an enemy in an adjacent hex.</li>
+    <li>Melee weapons (claws) join the attack; they never fire otherwise.</li>
+    <li>The defender fires first, with all its weapons. You take those losses, then attack with what is left.</li>
+    <li>Every miss is rerolled once.</li>
+    <li>Across a river without a bridge the defender gets +${RIVER_ASSAULT_PENALTY} resistance.</li>
+    <li>If the hex is cleared of enemies and you can enter it, your unit takes it at the end of the turn.</li>
+  </ul></div>`;
+
+/** A small info popup (reuses the hex menu box). */
+function openInfo(html: string, x: number, y: number) {
+  menu.innerHTML = html;
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+}
+
 function setAssault(u: Unit, assault: boolean) {
   const o = view?.orders[u.id];
   if (o?.kind !== 'attack') return;
@@ -635,7 +654,7 @@ function renderUnitPanel() {
       const f = attackForecast(u, tgt, !!o.assault);
       html += `<div class="order-sum">Expected: deal ≈ <b>${f.dealt}</b>, take ≈ <b>${f.taken}</b> <span class="muted">${f.returnNote}</span></div>`;
       if (mine(u) && canIssue() && assaultOptional(u, tgt))
-        html += `<label class="order-opt"><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault <span class="muted">(melee, rerolls misses, takes the hex; return fire comes first)</span></label>`;
+        html += `<div class="order-opt"><label><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault</label><button class="help" data-act="assault-help" title="What does an assault do?">?</button></div>`;
     }
     if (mine(u)) {
       // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
@@ -655,6 +674,10 @@ function renderUnitPanel() {
   html += unitHistoryHtml(u.id);
   el.innerHTML = html;
   el.querySelector('[data-act=clear]')?.addEventListener('click', () => issue(u, null));
+  el.querySelector<HTMLElement>('[data-act=assault-help]')?.addEventListener('click', (ev) => {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    openInfo(ASSAULT_HELP, r.left, r.bottom + 6);
+  });
   el.querySelector<HTMLInputElement>('[data-act=assault]')?.addEventListener('change', (ev) => setAssault(u, (ev.target as HTMLInputElement).checked));
   const det = el.querySelector('details');
   det?.addEventListener('toggle', () => { historyOpen = det.open; });

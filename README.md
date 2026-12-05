@@ -1,65 +1,63 @@
 # web_wargame
 
-Online hex wargame for the browser: player battalions against monsters. The game is planned with separate server and client parts.
+Online hex wargame for the browser: player battalions against monsters. The game is built with separate server and client parts from the start. Right now it has the battle screen: map, units, orders and server-side turn resolution with an animated replay.
 
 Design documents are in [docs/](docs/).
 
-Пошаговый гекс-варгейм в браузере. Сейчас есть экран боя: карта, юниты, приказы и разрешение хода на сервере.
-
-## Запуск
+## Running
 
 ```bash
 npm install
-npm run dev        # сервер на :8080 и клиент (Vite) на http://localhost:5173
-npm test           # тесты игровой логики
+npm run dev        # server on :8080 and client (Vite) on http://localhost:5173
+npm test           # game logic tests
 npm run typecheck
 ```
 
-Продакшн-вариант: `npm run build && npm start`, затем открыть http://localhost:8080 (сервер сам отдаёт собранный клиент).
+Production: `npm run build && npm start`, then open http://localhost:8080 (the server also serves the built client).
 
-Офлайн-версия одним файлом: `npm run build:offline -w client` соберёт `client/dist-offline/wargame.html`. В ней сервер (`BattleRoom`) работает прямо во вкладке браузера, клиентский код тот же. Удобно для быстрых тестов без установки.
+Single-file offline build: `npm run build:offline -w client` produces `client/dist-offline/wargame.html`. The server (`BattleRoom`) runs right inside the browser tab, with the same client code. Handy for quick tests without installing anything.
 
-Чтобы сыграть вдвоём, откройте игру во второй вкладке в режиме инкогнито или в другом браузере: второй игрок займёт место «Командир 2».
+To play with two people, open the game in a second incognito tab or another browser: the second player takes the "Commander 2" seat.
 
-## Архитектура
+## Architecture
 
 ```
-packages/engine   общая игровая логика на чистом TypeScript, без DOM и сети
-server            авторитетный сервер: Node + WebSocket (ws)
-client            экран боя: Vite + TypeScript, карта рисуется в SVG
+packages/engine   shared game logic in plain TypeScript, no DOM or network
+server            authoritative server: Node + WebSocket (ws)
+client            battle screen: Vite + TypeScript, map drawn in SVG
 ```
 
-- **Сервер — единственный источник правды.** Он хранит `GameState`, принимает от клиентов только намерения (приказ юниту, «готов»), проверяет их и разрешает ход. Клиент ничего не решает сам.
-- **Туман войны на сервере.** Каждому игроку уходит только `GameView`: свои юниты, видимые враги, приказы своей стороны. Журнал хода тоже фильтруется, так что скрытые монстры не «утекают» через сеть.
-- **Общий движок.** `packages/engine` импортируют и сервер, и клиент. Клиент использует его, чтобы подсветить доступные гексы, показать ожидаемый урон и сразу отбросить невозможный приказ. Сервер прогоняет ту же проверку ещё раз.
-- **Детерминизм.** Состояние генератора случайных чисел лежит в `GameState`, а `resolveTurn` — чистая функция. Один и тот же ход всегда даёт один результат, что пригодится для повторов, отладки и тестов.
-- **Повтор хода.** Сервер хранит историю ходов (`TurnRecord`: стартовые позиции и журнал событий, отфильтрованный туманом войны). Клиент ничего не пересчитывает, он только проигрывает журнал анимацией и строит из него историю каждого юнита.
-- **Протокол** описан в `packages/engine/src/protocol.ts`: JSON-сообщения по WebSocket.
+- **The server is the only source of truth.** It keeps the `GameState`, accepts only intentions from clients (a unit order, "ready"), validates them and resolves turns. The client decides nothing on its own.
+- **Fog of war on the server.** Each player only receives a `GameView`: own units, visible enemies and own side's orders. Turn logs are filtered too, so hidden monsters don't leak over the network.
+- **Shared engine.** Both server and client import `packages/engine`. The client uses it to highlight reachable hexes, preview expected damage and reject impossible orders right away; the server runs the same check again.
+- **Determinism.** The RNG state lives in `GameState` and `resolveTurn` is a pure function, so the same turn always gives the same result (useful for replays, debugging and tests).
+- **Turn replay.** The server keeps a turn history (`TurnRecord`: start positions plus the event log filtered by fog of war). The client recomputes nothing: it plays the log back as an animation and builds each unit's history from it.
+- **Protocol** is in `packages/engine/src/protocol.ts`: JSON messages over WebSocket.
 
-### Почему такой стек
+### Why this stack
 
-- **TypeScript везде**: один язык и общие типы для сервера и клиента, правила пишутся один раз.
-- **Node + ws** — минимальный сервер реального времени, его легко потом поднять на любом хостинге.
-- **SVG без фреймворка** — для карты в пару сотен гексов этого хватает, клики и подсветка работают «из коробки». Если карты станут большими или понадобится анимация, рендер карты можно заменить на Canvas/PixiJS, не трогая движок и сервер.
-- **Vitest** для тестов движка.
+- **TypeScript everywhere**: one language and shared types for server and client; rules are written once.
+- **Node + ws**: a minimal real-time server that is easy to host anywhere later.
+- **SVG without a framework**: enough for a map of a few hundred hexes, with clicks and highlighting for free. If maps grow or need heavier effects, the map renderer can move to Canvas/PixiJS without touching the engine or the server.
+- **Vitest** for engine tests.
 
-## Правила, которые уже работают
+## Rules implemented so far
 
-Цифры юнитов и оружия взяты из дизайн-документа [docs/unit-design.md](docs/unit-design.md) и лежат в `packages/engine/src/data.ts`.
+Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit-design.md) and live in `packages/engine/src/data.ts`.
 
-- **Ход одновременный (WEGO).** Все игроки отдают приказы, жмут «Завершить приказы». Когда готовы все подключённые командиры, ИИ монстров отдаёт свои приказы и сервер разрешает ход.
-- **Приказы:** движение или атака, один приказ на юнит за ход. Юнит без приказа стоит в обороне (+15 к сопротивлению).
-- **Движение:** очки движения и стоимость местности (лес, холмы, вода непроходима). Вход в зону контроля врага (соседний гекс) останавливает юнит. Шаг из одной зоны контроля в другую запрещён; способность «Выход из боя» (Disengage) у разведки это снимает. Движение идёт по общей шкале времени: шаг в гекс происходит в момент «потрачено ОД / всего ОД». Поэтому за спорный гекс первым успевает более быстрый юнит; при равенстве выигрывает тот, у кого больше ОД, дальше случайно. Если следующий шаг стал невозможен (гекс занят врагом или заполнен своими), юнит проходит, сколько может, и останавливается.
-- **Стеки:** в одном гексе может стоять несколько юнитов одной стороны, лимит зависит от местности (`STACK_LIMIT` в `data.ts`): равнина 3, лес 2, холмы 2. Враги в одном гексе не стоят. Заполненный гекс нельзя ни занять, ни пройти насквозь.
-- **Бой:** шанс попадания `accuracy / (accuracy + resistance)`, сопротивление = защита + укрытие + оборона + 10 за каждый гекс дальности после первого. Броня работает как сейв: `max(0, armor − penetration)`. Урон за попадание = `min(урон оружия, damage cap)`. Число стволов уменьшается вместе с HP.
-- **Ответный огонь:** атакованный юнит, который сам в этот ход не атакует, один раз стреляет в ответ. Артиллерия не отвечает, и ей не отвечают (No Return Fire).
-- **Огонь одновременный:** урон считается от HP в начале фазы огня и применяется в конце.
-- **Обзор:** юниты видят на свою дальность обзора, без учёта линии видимости.
-- **ИИ монстров:** атакует цель в досягаемости, по которой нанесёт больше всего урона, иначе идёт к ближайшему юниту игроков.
+- **Simultaneous turns (WEGO).** Everyone gives orders and presses "End orders". When all connected commanders are ready, the monster AI gives its orders and the server resolves the turn.
+- **Orders:** move or attack, one order per unit per turn. A unit without an order defends (+15 resistance).
+- **Movement:** movement points and terrain costs (forest, hills; water is impassable). Entering an enemy zone of control (an adjacent hex) stops the unit. Stepping from one ZOC hex into another is forbidden; the recon's Disengage ability lifts that. Movement runs on a shared timeline: a step happens at "MP spent / total MP", so the faster unit reaches a contested hex first; on a tie the unit with more MP wins, then a random pick. If the next step becomes impossible (enemy in the hex, or the hex is full), the unit moves as far as it can and stops.
+- **Stacking:** several units of one side can share a hex, up to a terrain limit (`STACK_LIMIT` in `data.ts`): plain 3, forest 2, hills 2. Enemies never share a hex. A full hex can be neither entered nor crossed.
+- **Combat:** hit chance `accuracy / (accuracy + resistance)`, resistance = defence + cover + defend bonus + 10 per hex of range beyond the first. Armor is a save: `max(0, armor − penetration)`. Damage per hit = `min(weapon damage, damage cap)`. Weapon counts shrink with HP.
+- **Return fire:** an attacked unit that isn't attacking this turn fires back once. Artillery neither returns fire nor receives it (No Return Fire).
+- **Simultaneous fire:** damage is computed from HP at the start of the fire phase and applied at the end.
+- **Vision:** units see up to their vision range, without line of sight.
+- **Monster AI:** attacks the target in range it expects to hurt most, otherwise moves toward the nearest player unit.
 
-## Что пока не сделано
+## Not done yet
 
-- Breakthrough (наступление танков в освободившийся гекс).
-- Линия видимости и непрямой огонь как отдельное правило: пока стрелять можно по любой видимой цели в досягаемости.
-- Комнаты и лобби: сейчас на сервере одна битва на всех, игроки занимают места «Командир 1/2». Если место свободно, его юнитами может командовать любой игрок, поэтому одному тоже можно играть.
-- Сохранение партий, авторизация.
+- Breakthrough (tanks advancing into a vacated hex).
+- Line of sight and indirect fire as a separate rule: for now any visible target in range can be shot.
+- Rooms and a lobby: the server runs one battle for everyone; players take the "Commander 1/2" seats. A free seat's units can be commanded by any player, so solo play works.
+- Saved games, accounts.

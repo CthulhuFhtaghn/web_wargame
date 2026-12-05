@@ -62,8 +62,8 @@ export const createDemoBattle = (seed = Date.now()): GameState => {
     map: { width: MAP[0].length, height: MAP.length, tiles },
     units: [...PLAYER_UNITS.map(place('players')), ...MONSTER_UNITS.map(place('monsters'))],
     slots: [
-      { id: 'alpha', name: 'Командир 1' },
-      { id: 'bravo', name: 'Командир 2' },
+      { id: 'alpha', name: 'Commander 1' },
+      { id: 'bravo', name: 'Commander 2' },
     ],
     orders: {},
     rngState: seed >>> 0,

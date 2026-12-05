@@ -33,7 +33,7 @@ const store = {
 };
 const token = store.get('wg-token') ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
 store.set('wg-token', token);
-const playerName = OFFLINE ? 'Вы' : store.get('wg-name') ?? `Игрок ${token.slice(0, 4)}`;
+const playerName = OFFLINE ? 'You' : store.get('wg-name') ?? `Player ${token.slice(0, 4)}`;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const svg = document.getElementById('map') as unknown as SVGSVGElement;
@@ -42,7 +42,7 @@ const link = new (OFFLINE ? LocalLink : ServerLink)(
   onServerMessage,
   (ok) => {
     const c = $('conn');
-    c.textContent = OFFLINE ? 'офлайн-режим: сервер в этой вкладке' : ok ? 'онлайн' : 'нет связи с сервером…';
+    c.textContent = OFFLINE ? 'offline mode: server runs in this tab' : ok ? 'online' : 'no connection to server…';
     c.className = 'conn ' + (ok ? 'ok' : 'bad');
   },
   () => link.send({ t: 'join', token, name: playerName }),
@@ -82,8 +82,8 @@ const canIssue = () => !!view && view.status === 'orders' && !myReady();
 const selected = () => (selectedId ? unitById(selectedId) : undefined);
 const label = (id: string) => {
   const u = knownUnits.get(id);
-  if (!u) return 'неизвестный юнит';
-  return `${UNIT_TYPES[u.type].nameRu} ${id.replace(/^\D+/, '#')}`;
+  if (!u) return 'unknown unit';
+  return `${UNIT_TYPES[u.type].name} ${id.replace(/^\D+/, '#')}`;
 };
 
 let reachCache: { id: string; turn: number; r: Reachable } | null = null;
@@ -306,7 +306,7 @@ window.addEventListener('mouseup', (e) => {
 });
 
 // ---------- Right-click menu: everything in a hex ----------
-const TERRAIN_RU: Record<string, string> = { plain: 'равнина', forest: 'лес', hills: 'холмы', water: 'вода' };
+const TERRAIN_NAME: Record<string, string> = { plain: 'plain', forest: 'forest', hills: 'hills', water: 'water' };
 const menu = document.createElement('div');
 menu.id = 'hex-menu';
 menu.hidden = true;
@@ -316,8 +316,8 @@ function openMenu(k: string, x: number, y: number) {
   if (!view) return;
   const here = unitsAt(k);
   const items = [
-    `<button data-hex="${k}"><span class="mi-kind">Гекс</span>${TERRAIN_RU[view.map.tiles[k]]}</button>`,
-    ...here.map((u) => `<button data-unit="${u.id}" class="${u.side === view!.side ? 'own' : 'enemy'}"><span class="mi-kind">${u.side === view!.side ? 'Свой' : 'Враг'}</span>${label(u.id)} <span class="muted">${u.hp}/${unitType(u).hp}</span></button>`),
+    `<button data-hex="${k}"><span class="mi-kind">Hex</span>${TERRAIN_NAME[view.map.tiles[k]]}</button>`,
+    ...here.map((u) => `<button data-unit="${u.id}" class="${u.side === view!.side ? 'own' : 'enemy'}"><span class="mi-kind">${u.side === view!.side ? 'Own' : 'Enemy'}</span>${label(u.id)} <span class="muted">${u.hp}/${unitType(u).hp}</span></button>`),
   ];
   menu.innerHTML = items.join('');
   menu.hidden = false;
@@ -364,22 +364,22 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- Side panels ----------
-const BLOCK_RU = { zoc: 'зона контроля противника', occupied: 'путь перекрыт противником', full: 'гекс переполнен' } as const;
-const FAIL_RU = { outOfRange: 'цель вне досягаемости', notVisible: 'цель не видна', targetGone: 'цели больше нет' } as const;
+const BLOCK_TEXT = { zoc: 'enemy zone of control', occupied: 'path blocked by the enemy', full: 'hex is full' } as const;
+const FAIL_TEXT = { outOfRange: 'target out of range', notVisible: 'target not visible', targetGone: 'target is gone' } as const;
 let historyOpen = false;
 
 /** One line of a unit's history, written from that unit's point of view. */
 function historyLine(id: string, e: TurnEvent): string | null {
   switch (e.type) {
-    case 'move': return e.unitId === id ? `движение на ${e.path.length} гекс.` : null;
-    case 'moveBlocked': return e.unitId === id ? `<span class="muted">остановлен: ${BLOCK_RU[e.reason]}</span>` : null;
-    case 'destroyed': return e.unitId === id ? '<b class="bad">уничтожен</b>' : null;
-    case 'attackFailed': return e.attackerId === id ? `<span class="muted">атака по «${label(e.targetId)}» сорвана: ${FAIL_RU[e.reason]}</span>` : null;
+    case 'move': return e.unitId === id ? `moved ${e.path.length} hex${e.path.length === 1 ? '' : 'es'}` : null;
+    case 'moveBlocked': return e.unitId === id ? `<span class="muted">stopped: ${BLOCK_TEXT[e.reason]}</span>` : null;
+    case 'destroyed': return e.unitId === id ? '<b class="bad">destroyed</b>' : null;
+    case 'attackFailed': return e.attackerId === id ? `<span class="muted">attack on ${label(e.targetId)} failed: ${FAIL_TEXT[e.reason]}</span>` : null;
     case 'attack':
       if (e.attackerId === id)
-        return `<span class="good">${e.returnFire ? 'ответный огонь' : 'атака'} по «${label(e.targetId)}»: нанёс <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} попад., ${e.saved} отбито)</span>`;
+        return `<span class="good">${e.returnFire ? 'return fire at' : 'attacked'} ${label(e.targetId)}: dealt <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} hits, ${e.saved} saved)</span>`;
       if (e.targetId === id)
-        return `<span class="bad">получил <b>${e.damage}</b> урона от «${label(e.attackerId)}»${e.returnFire ? ' (ответный огонь)' : ''}</span>`;
+        return `<span class="bad">took <b>${e.damage}</b> damage from ${label(e.attackerId)}${e.returnFire ? ' (return fire)' : ''}</span>`;
       return null;
   }
 }
@@ -389,19 +389,19 @@ function unitHistoryHtml(id: string): string {
     .map((r) => ({ turn: r.turn, lines: r.events.map((e) => historyLine(id, e)).filter((x): x is string => !!x) }))
     .filter((t) => t.lines.length)
     .reverse();
-  const block = (t: { turn: number; lines: string[] }) => `<div class="hist-turn"><div class="hist-h">Ход ${t.turn}</div>${t.lines.map((l) => `<div>${l}</div>`).join('')}</div>`;
+  const block = (t: { turn: number; lines: string[] }) => `<div class="hist-turn"><div class="hist-h">Turn ${t.turn}</div>${t.lines.map((l) => `<div>${l}</div>`).join('')}</div>`;
   const last = lastRecord();
-  let html = '<h3 class="hist-title">История</h3>';
-  if (!last) return html + '<div class="muted">Пока ходов не было.</div>';
-  html += turns[0]?.turn === last.turn ? block(turns[0]) : `<div class="muted">Ход ${last.turn}: без событий (оборона на месте)</div>`;
+  let html = '<h3 class="hist-title">History</h3>';
+  if (!last) return html + '<div class="muted">No turns played yet.</div>';
+  html += turns[0]?.turn === last.turn ? block(turns[0]) : `<div class="muted">Turn ${last.turn}: nothing happened (held position in defence)</div>`;
   const older = turns.filter((t) => t.turn !== last.turn);
-  if (older.length) html += `<details ${historyOpen ? 'open' : ''}><summary>Вся история (${older.length} ${older.length === 1 ? 'ход' : 'ходов'} ранее)</summary>${older.map(block).join('')}</details>`;
+  if (older.length) html += `<details ${historyOpen ? 'open' : ''}><summary>Full history (${older.length} earlier turn${older.length === 1 ? '' : 's'})</summary>${older.map(block).join('')}</details>`;
   return html;
 }
 function orderText(o: Order | undefined): string {
-  if (!o) return 'оборона';
-  if (o.kind === 'move') return `движение на ${o.path.length} гекс.`;
-  return `атака: ${label(o.targetId)}`;
+  if (!o) return 'defend';
+  if (o.kind === 'move') return `move ${o.path.length} hex${o.path.length === 1 ? '' : 'es'}`;
+  return `attack: ${label(o.targetId)}`;
 }
 
 function renderHexPanel(el: HTMLElement, k: string) {
@@ -410,17 +410,17 @@ function renderHexPanel(el: HTMLElement, k: string) {
   const here = unitsAt(k);
   const seen = view!.visible.includes(k);
   const cost = (n: number) => (Number.isFinite(n) ? String(n) : '—');
-  el.innerHTML = `<h3>Гекс</h3>
-    <h2>${TERRAIN_RU[terrain][0].toUpperCase() + TERRAIN_RU[terrain].slice(1)}</h2>
-    <div class="muted">Координаты ${h.q}, ${h.r} · ${seen ? 'в зоне видимости' : 'не виден, противник может быть скрыт'}</div>
+  el.innerHTML = `<h3>Hex</h3>
+    <h2>${TERRAIN_NAME[terrain][0].toUpperCase() + TERRAIN_NAME[terrain].slice(1)}</h2>
+    <div class="muted">Coordinates ${h.q}, ${h.r} · ${seen ? 'in sight' : 'not in sight, enemies may be hidden'}</div>
     <div class="stats">
-      <div class="stat"><b>+${TERRAIN_COVER[terrain]}</b><span>укрытие</span></div>
-      <div class="stat"><b>${STACK_LIMIT[terrain]}</b><span>вместимость</span></div>
-      <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>своих в гексе</span></div>
+      <div class="stat"><b>+${TERRAIN_COVER[terrain]}</b><span>cover</span></div>
+      <div class="stat"><b>${STACK_LIMIT[terrain]}</b><span>capacity</span></div>
+      <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
     </div>
-    <table class="weapons"><tr><th>Стоимость входа</th><th>пеший</th><th>колёсный</th><th>гусеничный</th></tr>
-      <tr><td>очки движения</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
-    ${here.length ? '<h3 style="margin-top:10px">Юниты</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
+    <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
+      <tr><td>movement points</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
+    ${here.length ? '<h3 style="margin-top:10px">Units</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
   el.querySelectorAll<HTMLElement>('.unit-row').forEach((row) => row.addEventListener('click', () => { selectUnit(row.dataset.id!); render(); }));
 }
 
@@ -429,7 +429,7 @@ function renderUnitPanel() {
   const u = selected();
   if (selectedHex && view) return renderHexPanel(el, selectedHex);
   if (!u || !view) {
-    el.innerHTML = '<h3>Батальон</h3><div class="muted">Выберите свой батальон на карте. Кликните по подсвеченному гексу, чтобы двигаться, или по врагу в красном кольце, чтобы атаковать.</div>';
+    el.innerHTML = '<h3>Battalion</h3><div class="muted">Select one of your battalions on the map. Click a highlighted hex to move, or an enemy in a red ring to attack.</div>';
     return;
   }
   const t = unitType(u);
@@ -437,35 +437,35 @@ function renderUnitPanel() {
   const weapons = currentWeapons(u)
     .map(({ weapon, count, max }) => `<tr><td>${weapon.name}</td><td>${count}/${max}</td><td>${weapon.minRange > 1 ? weapon.minRange + '–' : ''}${weapon.maxRange}</td><td>${weapon.accuracy}</td><td>${weapon.penetration}</td><td>${weapon.damage}</td></tr>`)
     .join('');
-  const abilityRu: Record<string, string> = { breakthrough: 'Прорыв', disengage: 'Выход из боя', indirectFire: 'Непрямой огонь', deploy: 'Развёртывание', noReturnFire: 'Без ответного огня' };
+  const abilityName: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire' };
   const slot = slots.find((s) => s.id === u.owner);
-  let html = `<h3>${own ? (mine(u) ? 'Ваш батальон' : 'Союзник: ' + (slot?.player ?? slot?.name)) : 'Противник'}</h3>
+  let html = `<h3>${own ? (mine(u) ? 'Your battalion' : 'Ally: ' + (slot?.player ?? slot?.name)) : 'Enemy'}</h3>
     <h2>${label(u.id)}</h2>
     <div class="muted">${t.name}${slot && own ? ' · ' + slot.name : ''}</div>
     <div class="hpbar"><div style="width:${(100 * u.hp) / t.hp}%"></div></div><div class="muted">HP ${u.hp} / ${t.hp}</div>
     <div class="stats">
-      <div class="stat"><b>${t.mp}</b><span>ОД (${{ foot: 'пеший', wheeled: 'колёсный', tracked: 'гусеничный' }[t.moveType]})</span></div>
-      <div class="stat"><b>${t.armor || '—'}</b><span>броня</span></div>
-      <div class="stat"><b>${t.defence}</b><span>защита</span></div>
+      <div class="stat"><b>${t.mp}</b><span>MP (${t.moveType})</span></div>
+      <div class="stat"><b>${t.armor || '—'}</b><span>armor</span></div>
+      <div class="stat"><b>${t.defence}</b><span>defence</span></div>
       <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
-      <div class="stat"><b>${t.vision}</b><span>обзор</span></div>
-      <div class="stat"><b>${{ plain: 'равнина', forest: 'лес', hills: 'холмы', water: 'вода' }[view.map.tiles[hexKey(u.pos)]]} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view.map, u.pos)}</b><span>местность · в гексе</span></div>
+      <div class="stat"><b>${t.vision}</b><span>vision</span></div>
+      <div class="stat"><b>${TERRAIN_NAME[view.map.tiles[hexKey(u.pos)]]} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view.map, u.pos)}</b><span>terrain · units in hex</span></div>
     </div>
-    <table class="weapons"><tr><th>Оружие</th><th>шт.</th><th>дальн.</th><th>точн.</th><th>проб.</th><th>урон</th></tr>${weapons}</table>
-    ${t.abilities.map((a) => `<span class="abil">${abilityRu[a]}</span>`).join('')}`;
+    <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
+    ${t.abilities.map((a) => `<span class="abil">${abilityName[a]}</span>`).join('')}`;
 
   if (own) {
     const o = view.orders[u.id];
-    const cancel = o && mine(u) && canIssue() ? ' <button class="x" data-act="clear" title="Отменить приказ (Del), юнит останется в обороне">✕</button>' : '';
-    html += `<div class="order-line">Приказ: <b>${orderText(o)}</b>${cancel}</div>`;
+    const cancel = o && mine(u) && canIssue() ? ' <button class="x" data-act="clear" title="Cancel order (Del), the unit will defend">✕</button>' : '';
+    html += `<div class="order-line">Order: <b>${orderText(o)}</b>${cancel}</div>`;
     if (mine(u)) {
       // Attack preview when hovering an enemy
       const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;
       if (hovered && hovered.side !== u.side) {
         const inRange = weaponsInRange(u, hexDistance(u.pos, hovered.pos)).length > 0;
         html += inRange
-          ? `<div class="preview">Атака по «${label(hovered.id)}»: ожидаемый урон ≈ <b>${expectedDamage(u, hovered, view.map, false).toFixed(1)}</b> HP за ход</div>`
-          : `<div class="preview">«${label(hovered.id)}» вне досягаемости (${hexDistance(u.pos, hovered.pos)} гекс.)</div>`;
+          ? `<div class="preview">Attack on ${label(hovered.id)}: expected damage ≈ <b>${expectedDamage(u, hovered, view.map, false).toFixed(1)}</b> HP per turn</div>`
+          : `<div class="preview">${label(hovered.id)} is out of range (${hexDistance(u.pos, hovered.pos)} hexes)</div>`;
       }
     }
   }
@@ -485,7 +485,7 @@ function renderUnitList() {
       const t = unitType(u);
       return `<div class="unit-row ${u.id === selectedId ? 'sel' : ''} ${mine(u) ? '' : 'locked'}" data-id="${u.id}">
         <span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${t.hp}</span>
-        <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : 'оборона'}</span></div>`;
+        <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : 'defend'}</span></div>`;
     })
     .join('');
   $('unit-list').querySelectorAll<HTMLElement>('.unit-row').forEach((row) =>
@@ -497,18 +497,18 @@ function renderLog() {
   const el = $('log');
   const rec = lastRecord();
   $('replay-btn').hidden = !rec || !!replay;
-  if (!rec) { el.innerHTML = '<div class="muted">Пока ходов не было.</div>'; return; }
-  if (replay) { el.innerHTML = '<div class="muted">Идёт повтор хода…</div>'; return; }
-  if (!rec.events.length) { el.innerHTML = '<div class="muted">Ничего не произошло.</div>'; return; }
+  if (!rec) { el.innerHTML = '<div class="muted">No turns played yet.</div>'; return; }
+  if (replay) { el.innerHTML = '<div class="muted">Replaying the turn…</div>'; return; }
+  if (!rec.events.length) { el.innerHTML = '<div class="muted">Nothing happened.</div>'; return; }
   const ownSide = (id: string) => knownUnits.get(id)?.side === view?.side;
   el.innerHTML = rec.events
     .map((e) => {
       switch (e.type) {
-        case 'move': return `<div>${label(e.unitId)}: движение на ${e.path.length} гекс.</div>`;
-        case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: движение остановлено, ${BLOCK_RU[e.reason]}</div>`;
-        case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} → ${label(e.targetId)}${e.returnFire ? ' (ответный огонь)' : ''}: ${e.shots} выстр., ${e.hits} попад., ${e.saved} отбито бронёй, урон <b>${e.damage}</b></div>`;
-        case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: атака сорвана, ${FAIL_RU[e.reason]}</div>`;
-        case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: уничтожен</b></div>`;
+        case 'move': return `<div>${label(e.unitId)}: moved ${e.path.length} hex${e.path.length === 1 ? '' : 'es'}</div>`;
+        case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}</div>`;
+        case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} → ${label(e.targetId)}${e.returnFire ? ' (return fire)' : ''}: ${e.shots} shots, ${e.hits} hits, ${e.saved} saved by armor, damage <b>${e.damage}</b></div>`;
+        case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}</div>`;
+        case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: destroyed</b></div>`;
       }
     })
     .join('');
@@ -516,19 +516,19 @@ function renderLog() {
 
 function renderTopbar() {
   if (!view) return;
-  $('turn').textContent = `· ход ${view.turn}`;
+  $('turn').textContent = `· turn ${view.turn}`;
   $('slots').innerHTML = slots
-    .map((s) => `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''}">${s.name}: ${s.player ?? 'свободно'}${s.ready ? ' ✓' : ''}</span>`)
+    .map((s) => `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''}">${s.name}: ${s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>`)
     .join('');
   const btn = $<HTMLButtonElement>('ready');
   btn.disabled = !mySlot || view.status !== 'orders';
-  btn.textContent = myReady() ? 'Ждём остальных… (отменить)' : 'Завершить приказы';
+  btn.textContent = myReady() ? 'Waiting for others… (cancel)' : 'End orders';
   btn.classList.toggle('waiting', myReady());
   const sel = selected();
-  $('hint').textContent = !mySlot ? 'Все места заняты: вы наблюдатель.' : myReady() ? 'Приказы отправлены. Ход выполнится, когда все будут готовы.' : sel && mine(sel) ? 'ЛКМ по гексу — движение, по врагу — атака, без приказа юнит в обороне, Del — отменить приказ, Esc — снять выбор. ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб' : 'ЛКМ — выбрать, ПКМ — меню гекса, перетаскивание ПКМ — карта, колесо — масштаб';
+  $('hint').textContent = !mySlot ? 'All seats are taken: you are a spectator.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
   const ov = $('overlay');
   ov.hidden = view.status === 'orders';
-  if (view.status !== 'orders') ov.innerHTML = `<div class="box"><h1>${view.status === 'won' ? 'Победа!' : 'Поражение'}</h1><button class="primary" id="again">Новый бой</button></div>`;
+  if (view.status !== 'orders') ov.innerHTML = `<div class="box"><h1>${view.status === 'won' ? 'Victory!' : 'Defeat'}</h1><button class="primary" id="again">New battle</button></div>`;
   document.getElementById('again')?.addEventListener('click', () => link.send({ t: 'restart' }));
 }
 
@@ -539,12 +539,12 @@ $('restart').addEventListener('click', () => {
   const btn = $('restart');
   if (Date.now() - restartArmed < 3000) {
     restartArmed = 0;
-    btn.textContent = 'Новый бой';
+    btn.textContent = 'New battle';
     link.send({ t: 'restart' });
   } else {
     restartArmed = Date.now();
-    btn.textContent = 'Точно? Нажмите ещё раз';
-    setTimeout(() => { if (restartArmed && Date.now() - restartArmed >= 3000) { restartArmed = 0; btn.textContent = 'Новый бой'; } }, 3100);
+    btn.textContent = 'Sure? Click again';
+    setTimeout(() => { if (restartArmed && Date.now() - restartArmed >= 3000) { restartArmed = 0; btn.textContent = 'New battle'; } }, 3100);
   }
 });
 
@@ -583,18 +583,18 @@ function startReplay(rec: TurnRecord) {
           const from = prev;
           prev = h;
           steps.push({
-            dur: 230, caption: `${label(e.unitId)}: движение`,
+            dur: 230, caption: `${label(e.unitId)}: moving`,
             frame: (t) => r.at.set(e.unitId, lerp(hexCenter(from), hexCenter(h), ease(t))),
             end: () => { const u = r.units.get(e.unitId); if (u) u.pos = h; r.at.delete(e.unitId); },
           });
         }
-        steps.push({ dur: 150, caption: `${label(e.unitId)}: движение` });
+        steps.push({ dur: 150, caption: `${label(e.unitId)}: moving` });
         break;
       }
       case 'moveBlocked':
         steps.push({
-          dur: 700, caption: `${label(e.unitId)}: движение остановлено, ${BLOCK_RU[e.reason]}`,
-          frame: (t) => { const p = posOf(e.unitId); r.fx = p ? floater(p, 'стоп', 'fl-stop', t) : ''; },
+          dur: 700, caption: `${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}`,
+          frame: (t) => { const p = posOf(e.unitId); r.fx = p ? floater(p, 'stop', 'fl-stop', t) : ''; },
         });
         break;
       case 'attack': {
@@ -602,7 +602,7 @@ function startReplay(rec: TurnRecord) {
         const own = knownUnits.get(e.attackerId)?.side === view?.side;
         steps.push({
           dur: 1100,
-          caption: `${label(e.attackerId)} ${e.returnFire ? 'отвечает огнём по' : '→'} ${label(e.targetId)}: ${e.hits} попад. из ${e.shots}, ${e.saved} отбито бронёй, урон ${e.damage}`,
+          caption: `${label(e.attackerId)} ${e.returnFire ? 'returns fire at' : '→'} ${label(e.targetId)}: ${e.hits} of ${e.shots} hit, ${e.saved} saved by armor, damage ${e.damage}`,
           frame: (t) => {
             const a = posOf(e.attackerId), b = posOf(e.targetId);
             if (!a || !b) { r.fx = ''; return; }
@@ -612,8 +612,8 @@ function startReplay(rec: TurnRecord) {
               const tt = (t - 0.35) / 0.65;
               if (!applied) { applied = true; const u = r.units.get(e.targetId); if (u) u.hp = Math.max(0, u.hp - e.damage); }
               fx += `<circle class="burst" cx="${b.x}" cy="${b.y}" r="${(8 + 18 * tt).toFixed(1)}" opacity="${(1 - tt).toFixed(2)}"/>`;
-              fx += floater(b, e.damage > 0 ? `−${e.damage}` : 'мимо', e.damage > 0 ? 'fl-dmg' : 'fl-miss', tt);
-              if (e.damage > 0) fx += floater(a, `нанёс ${e.damage}`, 'fl-dealt', tt, -4);
+              fx += floater(b, e.damage > 0 ? `−${e.damage}` : 'miss', e.damage > 0 ? 'fl-dmg' : 'fl-miss', tt);
+              if (e.damage > 0) fx += floater(a, `dealt ${e.damage}`, 'fl-dealt', tt, -4);
             }
             r.fx = fx;
           },
@@ -626,14 +626,14 @@ function startReplay(rec: TurnRecord) {
       }
       case 'attackFailed':
         steps.push({
-          dur: 700, caption: `${label(e.attackerId)}: атака сорвана, ${FAIL_RU[e.reason]}`,
-          frame: (t) => { const p = posOf(e.attackerId); r.fx = p ? floater(p, 'нет цели', 'fl-stop', t) : ''; },
+          dur: 700, caption: `${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}`,
+          frame: (t) => { const p = posOf(e.attackerId); r.fx = p ? floater(p, 'no target', 'fl-stop', t) : ''; },
         });
         break;
       case 'destroyed':
         steps.push({
-          dur: 900, caption: `${label(e.unitId)}: уничтожен`,
-          frame: (t) => { r.opacity.set(e.unitId, 1 - t); const p = posOf(e.unitId); r.fx = p ? floater(p, 'уничтожен', 'fl-dmg', t) : ''; },
+          dur: 900, caption: `${label(e.unitId)}: destroyed`,
+          frame: (t) => { r.opacity.set(e.unitId, 1 - t); const p = posOf(e.unitId); r.fx = p ? floater(p, 'destroyed', 'fl-dmg', t) : ''; },
           end: () => { r.units.delete(e.unitId); r.fx = ''; },
         });
         break;
@@ -660,7 +660,7 @@ function startReplay(rec: TurnRecord) {
     if (i >= steps.length) return stopReplay();
     const step = steps[i];
     step.frame?.(Math.min(1, (now - stepStart) / (step.dur / speed)));
-    $('replay-caption').textContent = `Ход ${rec.turn}: ${step.caption}`;
+    $('replay-caption').textContent = `Turn ${rec.turn}: ${step.caption}`;
     renderMap();
     r.raf = requestAnimationFrame(tick);
   };

@@ -43,7 +43,7 @@ export class BattleRoom {
     }
     if (msg.t === 'join') return this.join(conn, msg.token, msg.name);
     const player = this.players.find((p) => p.conn === conn);
-    if (!player) return conn.send({ t: 'error', message: 'Сначала join' });
+    if (!player) return conn.send({ t: 'error', message: 'Send join first' });
     switch (msg.t) {
       case 'order': return this.setOrder(player, msg.unitId, msg.order);
       case 'ready': return this.setReady(player, msg.ready);
@@ -59,7 +59,7 @@ export class BattleRoom {
     const slot =
       wanted && !taken.has(wanted) ? wanted : this.state.slots.find((s) => !taken.has(s.id))?.id ?? null;
     if (slot) this.lastSlot.set(token, slot);
-    this.players.push({ conn, token, name: String(name || 'Игрок').slice(0, 32), slot });
+    this.players.push({ conn, token, name: String(name || 'Player').slice(0, 32), slot });
     conn.send({ t: 'welcome', slot });
     this.broadcast();
   }
@@ -84,7 +84,7 @@ export class BattleRoom {
     if (this.state.status !== 'orders') return;
     const unit = this.state.units.find((u) => u.id === unitId);
     if (!unit || !canCommand(unit, player.slot, this.slotStatus())) {
-      return player.conn.send({ t: 'error', message: 'Этим юнитом командовать нельзя' });
+      return player.conn.send({ t: 'error', message: 'You cannot command this unit' });
     }
     if (order === null) {
       delete this.state.orders[unitId];

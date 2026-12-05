@@ -1,27 +1,27 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Варгейм — бой</title>
+    <title>Wargame: battle</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <header id="topbar">
-      <div class="title">Плацдарм у реки <span id="turn"></span></div>
+      <div class="title">River Bridgehead <span id="turn"></span></div>
       <div id="slots"></div>
       <div class="spacer"></div>
-      <span id="conn" class="conn">соединение…</span>
-      <button id="restart" class="ghost" title="Начать бой заново">Новый бой</button>
-      <button id="ready" class="primary">Завершить приказы</button>
+      <span id="conn" class="conn">connecting…</span>
+      <button id="restart" class="ghost" title="Restart the battle">New battle</button>
+      <button id="ready" class="primary">End orders</button>
     </header>
     <main>
       <section id="map-wrap"><svg id="map"></svg><div id="toast"></div><div id="hint"></div>
-        <div id="replay-bar" hidden><span id="replay-caption"></span><button id="replay-skip">Пропустить</button></div></section>
+        <div id="replay-bar" hidden><span id="replay-caption"></span><button id="replay-skip">Skip</button></div></section>
       <aside id="side">
         <div id="unit-panel" class="panel"></div>
-        <div class="panel"><h3>Ваши батальоны</h3><div id="unit-list"></div></div>
-        <div class="panel"><h3 class="log-h">Журнал прошлого хода <button id="replay-btn" class="ghost small" hidden>▶ Повторить</button></h3><div id="log"></div></div>
+        <div class="panel"><h3>Your battalions</h3><div id="unit-list"></div></div>
+        <div class="panel"><h3 class="log-h">Last turn log <button id="replay-btn" class="ghost small" hidden>▶ Replay</button></h3><div id="log"></div></div>
       </aside>
     </main>
     <div id="overlay" hidden></div>

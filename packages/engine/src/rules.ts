@@ -178,23 +178,23 @@ export type OrderCheck = { ok: true; order: Order } | { ok: false; error: string
  * For moves only the destination matters: the path is replaced by the canonical cheapest path.
  */
 export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<string>, unit: Unit, order: Order): OrderCheck => {
-  if (unit.hp <= 0) return { ok: false, error: 'Юнит уничтожен' };
+  if (unit.hp <= 0) return { ok: false, error: 'Unit is destroyed' };
   switch (order.kind) {
     case 'move': {
       const dest = order.path[order.path.length - 1];
-      if (!dest) return { ok: false, error: 'Пустой путь' };
+      if (!dest) return { ok: false, error: 'Empty path' };
       const path = pathTo(reachableHexes(map, knownUnits, unit), dest);
-      if (!path) return { ok: false, error: 'Гекс недостижим' };
+      if (!path) return { ok: false, error: 'Hex is out of reach' };
       return { ok: true, order: { kind: 'move', path } };
     }
     case 'attack': {
       const target = knownUnits.find((u) => u.id === order.targetId);
-      if (!target || target.side === unit.side || target.hp <= 0) return { ok: false, error: 'Нет такой цели' };
-      if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Цель не видна' };
-      if (weaponsInRange(unit, hexDistance(unit.pos, target.pos)).length === 0) return { ok: false, error: 'Цель вне досягаемости' };
+      if (!target || target.side === unit.side || target.hp <= 0) return { ok: false, error: 'No such target' };
+      if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Target is not visible' };
+      if (weaponsInRange(unit, hexDistance(unit.pos, target.pos)).length === 0) return { ok: false, error: 'Target is out of range' };
       return { ok: true, order: { kind: 'attack', targetId: target.id } };
     }
     default:
-      return { ok: false, error: 'Неизвестный приказ' };
+      return { ok: false, error: 'Unknown order' };
   }
 };

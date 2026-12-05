@@ -130,3 +130,6 @@ button.small { font-size: 11px; padding: 2px 8px; text-transform: none; letter-s
 details summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-top: 6px; }
 .good { color: #8fd39a; }
 .bad { color: #f08a86; }
+.river { stroke: #3a7fb0; stroke-width: 7; stroke-linecap: round; pointer-events: none; }
+.bridge { stroke: #2a1f14; stroke-width: 12; stroke-linecap: butt; pointer-events: none; }
+.bridge-deck { stroke: #a07a4a; stroke-width: 8; stroke-dasharray: 2 2; stroke-linecap: butt; pointer-events: none; }

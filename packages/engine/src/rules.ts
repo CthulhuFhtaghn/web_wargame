@@ -1,6 +1,6 @@
-import { hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
+import { edgeKey, hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
 import {
-  DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
+  DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
   type Ability, type Side, type UnitType, type WeaponProfile,
 } from './data.ts';
 import type { GameMap, Order, Unit } from './types.ts';
@@ -69,6 +69,24 @@ export const friendlyCounts = (units: Unit[], side: Side): Map<string, number> =
 
 export const stackLimit = (map: GameMap, h: Hex): number => STACK_LIMIT[terrainAt(map, h)] ?? 0;
 
+/** True if moving or shooting between these adjacent hexes crosses a river without a bridge. */
+export const crossesRiver = (map: GameMap, a: Hex, b: Hex): boolean => {
+  const e = edgeKey(a, b);
+  return map.rivers.includes(e) && !map.bridges.includes(e);
+};
+
+/** MP to step from `from` into the adjacent hex `to` (Infinity if impossible). */
+export const stepCost = (map: GameMap, unit: Unit, from: Hex, to: Hex): number => {
+  const terrain = terrainAt(map, to);
+  if (!terrain) return Infinity;
+  let cost = MOVE_COST[terrain][unitType(unit).moveType];
+  if (crossesRiver(map, from, to)) {
+    if (hasAbility(unit, 'cantCrossRivers')) return Infinity;
+    cost += RIVER_CROSSING_COST;
+  }
+  return cost;
+};
+
 export interface Reachable {
   /** hexKey -> MP spent to get there */
   cost: Map<string, number>;
@@ -112,7 +130,7 @@ export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reacha
       // A hex already holding the stacking limit of friends can be neither entered nor crossed.
       if ((friends.get(nk) ?? 0) >= STACK_LIMIT[terrain]) continue;
       if (inZoc && zoc.has(nk) && !disengage) continue;
-      const nc = c + MOVE_COST[terrain][t.moveType];
+      const nc = c + stepCost(map, mover, h, n);
       if (nc > t.mp || nc >= (cost.get(nk) ?? Infinity)) continue;
       cost.set(nk, nc);
       prev.set(nk, k);
@@ -141,14 +159,28 @@ export interface ShotContext {
   distance: number;
   targetTerrainCover: number;
   targetDefending: boolean;
+  /** Shooter is adjacent to the target across an unbridged river. */
+  acrossRiver?: boolean;
 }
+
+export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDefending: boolean): ShotContext => {
+  const distance = hexDistance(attacker.pos, target.pos);
+  return {
+    distance,
+    targetTerrainCover: TERRAIN_COVER[terrainAt(map, target.pos)],
+    targetDefending,
+    // Only close-range fire (adjacent hexes) suffers from the river; ranged fire does not.
+    acrossRiver: distance === 1 && crossesRiver(map, attacker.pos, target.pos),
+  };
+};
 
 export const hitChance = (w: WeaponProfile, target: Unit, ctx: ShotContext): number => {
   const resistance =
     unitType(target).defence +
     ctx.targetTerrainCover +
     (ctx.targetDefending ? DEFEND_BONUS : 0) +
-    RANGE_PENALTY_PER_HEX * Math.max(0, ctx.distance - 1);
+    RANGE_PENALTY_PER_HEX * Math.max(0, ctx.distance - 1) +
+    (ctx.acrossRiver ? RIVER_ASSAULT_PENALTY : 0);
   return w.accuracy / (w.accuracy + resistance);
 };
 
@@ -161,7 +193,7 @@ export const damagePerHit = (w: WeaponProfile, target: Unit): number => Math.min
 /** Expected HP the attacker removes from the target in one turn (used for UI previews and the AI). */
 export const expectedDamage = (attacker: Unit, target: Unit, map: GameMap, targetDefending: boolean): number => {
   const distance = hexDistance(attacker.pos, target.pos);
-  const ctx: ShotContext = { distance, targetTerrainCover: TERRAIN_COVER[terrainAt(map, target.pos)], targetDefending };
+  const ctx = shotContext(map, attacker, target, targetDefending);
   return weaponsInRange(attacker, distance).reduce(
     (sum, { weapon, count }) => sum + count * hitChance(weapon, target, ctx) * (1 - saveChance(weapon, target)) * damagePerHit(weapon, target),
     0,

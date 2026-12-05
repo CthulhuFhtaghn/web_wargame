@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDemoBattle, expectedDamage, hexDistance, hexKey, planMonsterOrders, reachableHexes, resolveTurn,
-  validateOrder, viewFor, pathTo, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
+  validateOrder, viewFor, pathTo, edgeKey, stepCost, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
   type GameState, type Unit,
 } from '../src/index.ts';
 
@@ -13,6 +13,8 @@ const unit = (id: string, type: string, side: Unit['side'], q: number, r: number
 const openBattle = (units: Unit[]): GameState => {
   const s = createDemoBattle(42);
   for (const k of Object.keys(s.map.tiles)) s.map.tiles[k] = 'plain';
+  s.map.rivers = [];
+  s.map.bridges = [];
   s.units = units.map((u) => ({ ...u, hp: u.hp === 99 ? ({ infantry: 10, crawlers: 12, hermitTank: 12, antiTank: 6, artillery: 6, recon: 6, mediumTanks: 8 } as Record<string, number>)[u.type] : u.hp }));
   return s;
 };
@@ -89,6 +91,37 @@ describe('movement', () => {
     const { state, events } = resolveTurn(s);
     expect(state.units.filter((u) => hexKey(u.pos) === '3,5')).toHaveLength(2);
     expect(events.filter((e) => e.type === 'moveBlocked' && e.reason === 'full')).toHaveLength(1);
+  });
+});
+
+describe('rivers', () => {
+  const river = (s: GameState) => { s.map.rivers = [edgeKey({ q: 3, r: 5 }, { q: 4, r: 5 })]; };
+
+  it('crossing costs +1 MP; vehicles cannot cross without a bridge', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 3, 5), unit('t', 'mediumTanks', 'players', 3, 6)]);
+    river(s);
+    expect(reachableHexes(s.map, s.units, s.units[0]).cost.get('4,5')).toBe(2);
+    s.units[1].pos = { q: 3, r: 5 };
+    s.units[0].pos = { q: 0, r: 0 };
+    expect(reachableHexes(s.map, s.units, s.units[1]).cost.get('4,5')).not.toBe(1);
+    expect(stepCost(s.map, s.units[1], { q: 3, r: 5 }, { q: 4, r: 5 })).toBe(Infinity);
+    s.map.bridges = [...s.map.rivers];
+    expect(stepCost(s.map, s.units[1], { q: 3, r: 5 }, { q: 4, r: 5 })).toBe(1);
+  });
+
+  it('adjacent fire across a river is penalised, ranged fire and bridges are not', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 3, 5), unit('m', 'crawlers', 'monsters', 4, 5, 12)]);
+    const open = expectedDamage(s.units[0], s.units[1], s.map, false);
+    river(s);
+    expect(expectedDamage(s.units[0], s.units[1], s.map, false)).toBeLessThan(open);
+    s.map.bridges = [...s.map.rivers];
+    expect(expectedDamage(s.units[0], s.units[1], s.map, false)).toBeCloseTo(open);
+  });
+
+  it('the demo map has a river with two bridges', () => {
+    const s = createDemoBattle(1);
+    expect(s.map.rivers.length).toBeGreaterThan(10);
+    expect(s.map.bridges).toHaveLength(2);
   });
 });
 

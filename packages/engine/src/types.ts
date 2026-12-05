@@ -21,6 +21,10 @@ export interface GameMap {
   height: number;
   /** Terrain by hexKey. */
   tiles: Record<string, Terrain>;
+  /** River edges between two adjacent hexes, as edgeKey(a, b). */
+  rivers: string[];
+  /** Edges with a bridge over the river: crossing them costs nothing extra and has no combat penalty. */
+  bridges: string[];
 }
 
 export interface PlayerSlot {

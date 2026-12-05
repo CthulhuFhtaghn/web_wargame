@@ -11,6 +11,12 @@ export const parseHexKey = (k: string): Hex => {
   return { q, r };
 };
 
+/** Order-independent key of the edge between two adjacent hexes. */
+export const edgeKey = (a: Hex, b: Hex): string => {
+  const ka = hexKey(a), kb = hexKey(b);
+  return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+};
+
 export const hexEquals = (a: Hex, b: Hex): boolean => a.q === b.q && a.r === b.r;
 
 const DIRECTIONS: Hex[] = [

@@ -19,6 +19,21 @@ export const hexCorners = (h: Hex): string => {
   return pts.join(' ');
 };
 
+export const cornerPoints = (h: Hex) => {
+  const { x, y } = hexCenter(h);
+  return [0, 1, 2, 3, 4, 5].map((i) => {
+    const a = (Math.PI / 180) * (60 * i - 30);
+    return { x: x + SIZE * Math.cos(a), y: y + SIZE * Math.sin(a) };
+  });
+};
+
+/** The two corners shared by adjacent hexes a and b (the edge between them). */
+export const edgeSegment = (a: Hex, b: Hex) => {
+  const cb = cornerPoints(b);
+  const shared = cornerPoints(a).filter((p) => cb.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 0.5));
+  return shared.length === 2 ? shared : null;
+};
+
 export const mapPixelSize = (width: number, height: number) => ({
   w: PAD * 2 + SIZE * SQRT3 * (width - 0.5) + SIZE,
   h: PAD * 2 + SIZE * 1.5 * (height - 1),

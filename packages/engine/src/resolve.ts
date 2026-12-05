@@ -1,8 +1,7 @@
 import { hexDistance, hexKey, type Hex } from './hex.ts';
-import { MOVE_COST, TERRAIN_COVER } from './data.ts';
 import { createRng } from './rng.ts';
 import {
-  damagePerHit, hasAbility, stackLimit, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
+  damagePerHit, hasAbility, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
 
@@ -37,8 +36,10 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   for (const m of movers) {
     const t = unitType(m.unit);
     let spent = 0;
+    let prev = m.unit.pos;
     m.path.forEach((h, index) => {
-      spent += MOVE_COST[terrainAt(state.map, h)][t.moveType];
+      spent += stepCost(state.map, m.unit, prev, h);
+      prev = h;
       steps.push({ m, index, time: spent / t.mp, mp: t.mp });
     });
     m.firstTime = steps.find((s) => s.m === m)?.time ?? Infinity;
@@ -85,7 +86,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     const a = snapshot(attacker);
     const t = snapshot(target);
     const distance = hexDistance(a.pos, t.pos);
-    const ctx = { distance, targetTerrainCover: TERRAIN_COVER[terrainAt(state.map, t.pos)], targetDefending: defending(t) };
+    const ctx = shotContext(state.map, a, t, defending(t));
     let shots = 0, hits = 0, saved = 0, dealt = 0;
     for (const { weapon, count } of weaponsInRange(a, distance)) {
       const p = hitChance(weapon, t, ctx);

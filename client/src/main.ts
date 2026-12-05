@@ -1,10 +1,10 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
-  reachableHexes, stackLimit, unitType, MOVE_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
+  reachableHexes, stackLimit, unitType, MOVE_COST, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
-import { hexCenter, hexCorners, mapPixelSize, symbolSvg } from './hexdraw.ts';
+import { edgeSegment, hexCenter, hexCorners, mapPixelSize, symbolSvg } from './hexdraw.ts';
 
 // ---------- Client state (never authoritative: the server decides) ----------
 let view: GameView | null = null;
@@ -150,6 +150,10 @@ function renderMap() {
     html += `<polygon class="hex t-${terrain}" points="${hexCorners(hex)}"/>`;
     if (terrain === 'forest') html += forestDeco(hex);
     if (terrain === 'hills') html += hillsDeco(hex);
+  }
+  html += riversSvg();
+  for (const k of Object.keys(view.map.tiles)) {
+    const hex = parseHexKey(k);
     if (!visible.has(k)) html += `<polygon class="fog" points="${hexCorners(hex)}"/>`;
     if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
     if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
@@ -230,6 +234,26 @@ function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0, at
   if (!order && !replay && u.side === view!.side) s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
   else if (order) s += '<circle class="order-badge" cx="18" cy="-15" r="4"/>';
   return s + '</g>';
+}
+
+function riversSvg() {
+  const m = view!.map;
+  let s = '';
+  for (const e of m.rivers) {
+    const [a, b] = e.split('|').map(parseHexKey);
+    const seg = edgeSegment(a, b);
+    if (seg) s += `<line class="river" x1="${seg[0].x.toFixed(1)}" y1="${seg[0].y.toFixed(1)}" x2="${seg[1].x.toFixed(1)}" y2="${seg[1].y.toFixed(1)}"/>`;
+  }
+  for (const e of m.bridges) {
+    const [a, b] = e.split('|').map(parseHexKey);
+    const ca = hexCenter(a), cb = hexCenter(b);
+    const mx = (ca.x + cb.x) / 2, my = (ca.y + cb.y) / 2;
+    const len = Math.hypot(cb.x - ca.x, cb.y - ca.y);
+    const dx = ((cb.x - ca.x) / len) * 15, dy = ((cb.y - ca.y) / len) * 15;
+    s += `<line class="bridge" x1="${(mx - dx).toFixed(1)}" y1="${(my - dy).toFixed(1)}" x2="${(mx + dx).toFixed(1)}" y2="${(my + dy).toFixed(1)}"/>`;
+    s += `<line class="bridge-deck" x1="${(mx - dx).toFixed(1)}" y1="${(my - dy).toFixed(1)}" x2="${(mx + dx).toFixed(1)}" y2="${(my + dy).toFixed(1)}"/>`;
+  }
+  return s;
 }
 
 function forestDeco(h: Hex) {
@@ -407,6 +431,14 @@ function orderText(o: Order | undefined): string {
   return `attack: ${label(o.targetId)}`;
 }
 
+function riverNote(k: string) {
+  const m = view!.map;
+  const mine = (e: string) => e.split('|').includes(k);
+  const r = m.rivers.filter(mine).length, b = m.bridges.filter(mine).length;
+  if (!r) return '';
+  return `<div class="muted" style="margin-bottom:6px">River on ${r} edge${r > 1 ? 's' : ''}${b ? `, ${b} bridge${b > 1 ? 's' : ''}` : ''}. Crossing costs +${RIVER_CROSSING_COST} MP, vehicles only by bridge; close fire across it gets +${RIVER_ASSAULT_PENALTY} to the target's resistance.</div>`;
+}
+
 function renderHexPanel(el: HTMLElement, k: string) {
   const terrain = view!.map.tiles[k];
   const h = parseHexKey(k);
@@ -421,6 +453,7 @@ function renderHexPanel(el: HTMLElement, k: string) {
       <div class="stat"><b>${STACK_LIMIT[terrain]}</b><span>capacity</span></div>
       <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
     </div>
+    ${riverNote(k)}
     <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
       <tr><td>movement points</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
     ${here.length ? '<h3 style="margin-top:10px">Units</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
@@ -440,7 +473,7 @@ function renderUnitPanel() {
   const weapons = currentWeapons(u)
     .map(({ weapon, count, max }) => `<tr><td>${weapon.name}</td><td>${count}/${max}</td><td>${weapon.minRange > 1 ? weapon.minRange + '–' : ''}${weapon.maxRange}</td><td>${weapon.accuracy}</td><td>${weapon.penetration}</td><td>${weapon.damage}</td></tr>`)
     .join('');
-  const abilityName: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire' };
+  const abilityName: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers" };
   const slot = slots.find((s) => s.id === u.owner);
   let html = `<h3>${own ? (mine(u) ? 'Your battalion' : 'Ally: ' + (slot?.player ?? slot?.name)) : 'Enemy'}</h3>
     <h2>${label(u.id)}</h2>

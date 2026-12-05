@@ -4,7 +4,7 @@
 export type Side = 'players' | 'monsters';
 export type MoveType = 'foot' | 'wheeled' | 'tracked';
 export type Terrain = 'plain' | 'forest' | 'hills' | 'water';
-export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire';
+export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire' | 'cantCrossRivers';
 
 export interface WeaponProfile {
   id: string;
@@ -67,22 +67,22 @@ export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
       weapons: [{ weapon: 'rifles', count: 8 }, { weapon: 'mg', count: 2 }], abilities: [] }),
     u({ id: 'motorized', name: 'Motorized Infantry', short: 'MOT', symbol: 'motorized', side: 'players',
       hp: 9, mp: 3, moveType: 'wheeled', armor: 0, defence: 15, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'rifles', count: 6 }, { weapon: 'mg', count: 3 }], abilities: [] }),
+      weapons: [{ weapon: 'rifles', count: 6 }, { weapon: 'mg', count: 3 }], abilities: ['cantCrossRivers'] }),
     u({ id: 'lightTanks', name: 'Light Tanks', short: 'LT', symbol: 'armor', side: 'players',
       hp: 8, mp: 4, moveType: 'tracked', armor: 40, defence: 15, damageCap: 8, vision: 2,
-      weapons: [{ weapon: 'lightGuns', count: 3 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough'] }),
+      weapons: [{ weapon: 'lightGuns', count: 3 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough', 'cantCrossRivers'] }),
     u({ id: 'mediumTanks', name: 'Medium Tanks', short: 'MT', symbol: 'armor', side: 'players',
       hp: 8, mp: 3, moveType: 'tracked', armor: 60, defence: 10, damageCap: 8, vision: 1,
-      weapons: [{ weapon: 'mainGuns', count: 2 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough'] }),
+      weapons: [{ weapon: 'mainGuns', count: 2 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough', 'cantCrossRivers'] }),
     u({ id: 'recon', name: 'Recon Battalion', short: 'REC', symbol: 'recon', side: 'players',
       hp: 6, mp: 5, moveType: 'wheeled', armor: 0, defence: 25, damageCap: 1, vision: 5,
-      weapons: [{ weapon: 'carbines', count: 4 }, { weapon: 'acMg', count: 2 }], abilities: ['disengage'] }),
+      weapons: [{ weapon: 'carbines', count: 4 }, { weapon: 'acMg', count: 2 }], abilities: ['disengage', 'cantCrossRivers'] }),
     u({ id: 'antiTank', name: 'Anti-Tank Battalion', short: 'AT', symbol: 'antitank', side: 'players',
       hp: 6, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'atGuns', count: 3 }], abilities: [] }),
     u({ id: 'artillery', name: 'Field Artillery', short: 'ART', symbol: 'artillery', side: 'players',
       hp: 6, mp: 2, moveType: 'wheeled', armor: 0, defence: 10, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire'] }),
+      weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire', 'cantCrossRivers'] }),
     u({ id: 'crawlers', name: 'Crawlers', short: 'CRW', symbol: 'monster', side: 'monsters',
       hp: 12, mp: 3, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'claws', count: 8 }], abilities: [] }),
@@ -113,4 +113,8 @@ export const TERRAIN_COVER: Record<Terrain, number> = { plain: 0, forest: 30, hi
 export const STACK_LIMIT: Record<Terrain, number> = { plain: 3, forest: 2, hills: 2, water: 0 };
 
 export const DEFEND_BONUS = 15;
+/** Extra MP to cross a river edge without a bridge. */
+export const RIVER_CROSSING_COST = 1;
+/** Added to the target's resistance when it is shot at from the adjacent hex across a river (no bridge). */
+export const RIVER_ASSAULT_PENALTY = 20;
 export const RANGE_PENALTY_PER_HEX = 10;

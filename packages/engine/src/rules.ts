@@ -1,6 +1,6 @@
 import { hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
 import {
-  DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
+  DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
   type Ability, type Side, type UnitType, type WeaponProfile,
 } from './data.ts';
 import type { GameMap, Order, Unit } from './types.ts';
@@ -60,6 +60,15 @@ export const zocHexes = (units: Unit[], side: Side): Set<string> => {
   return zoc;
 };
 
+/** Number of living units of `side` in each hex. */
+export const friendlyCounts = (units: Unit[], side: Side): Map<string, number> => {
+  const m = new Map<string, number>();
+  for (const u of units) if (u.side === side && u.hp > 0) m.set(hexKey(u.pos), (m.get(hexKey(u.pos)) ?? 0) + 1);
+  return m;
+};
+
+export const stackLimit = (map: GameMap, h: Hex): number => STACK_LIMIT[terrainAt(map, h)] ?? 0;
+
 export interface Reachable {
   /** hexKey -> MP spent to get there */
   cost: Map<string, number>;
@@ -69,7 +78,8 @@ export interface Reachable {
 
 /**
  * Dijkstra over movement costs. Rules:
- * - can't enter water or hexes held by enemies; can pass through friends but not stop on them;
+ * - can't enter water or hexes held by enemies;
+ * - friends may share a hex up to STACK_LIMIT for its terrain; a full hex blocks movement;
  * - entering an enemy ZOC hex ends movement;
  * - moving from one ZOC hex directly into another is forbidden (Disengage ignores ZOC when leaving).
  * `units` is what the mover's side knows about; the server re-checks during execution.
@@ -77,7 +87,9 @@ export interface Reachable {
 export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reachable => {
   const t = unitType(mover);
   const zoc = zocHexes(units, mover.side);
-  const occupiedBy = new Map(units.filter((u) => u.hp > 0 && u.id !== mover.id).map((u) => [hexKey(u.pos), u]));
+  const others = units.filter((u) => u.hp > 0 && u.id !== mover.id);
+  const enemyHexes = new Set(others.filter((u) => u.side !== mover.side).map((u) => hexKey(u.pos)));
+  const friends = friendlyCounts(others, mover.side);
   const disengage = hasAbility(mover, 'disengage');
   const startKey = hexKey(mover.pos);
   const cost = new Map<string, number>([[startKey, 0]]);
@@ -96,8 +108,9 @@ export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reacha
       const terrain = terrainAt(map, n);
       if (!terrain) continue;
       const nk = hexKey(n);
-      const other = occupiedBy.get(nk);
-      if (other && other.side !== mover.side) continue;
+      if (enemyHexes.has(nk)) continue;
+      // A hex already holding the stacking limit of friends can be neither entered nor crossed.
+      if ((friends.get(nk) ?? 0) >= STACK_LIMIT[terrain]) continue;
       if (inZoc && zoc.has(nk) && !disengage) continue;
       const nc = c + MOVE_COST[terrain][t.moveType];
       if (nc > t.mp || nc >= (cost.get(nk) ?? Infinity)) continue;
@@ -106,8 +119,6 @@ export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reacha
       queue.push({ h: n, c: nc });
     }
   }
-  // Can't end on a friendly unit.
-  for (const k of [...cost.keys()]) if (k !== startKey && occupiedBy.has(k)) cost.delete(k);
   cost.delete(startKey);
   return { cost, prev };
 };
@@ -169,8 +180,6 @@ export type OrderCheck = { ok: true; order: Order } | { ok: false; error: string
 export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<string>, unit: Unit, order: Order): OrderCheck => {
   if (unit.hp <= 0) return { ok: false, error: 'Юнит уничтожен' };
   switch (order.kind) {
-    case 'defend':
-      return { ok: true, order: { kind: 'defend' } };
     case 'move': {
       const dest = order.path[order.path.length - 1];
       if (!dest) return { ok: false, error: 'Пустой путь' };

@@ -72,13 +72,23 @@ describe('movement', () => {
     expect(res.ok).toBe(false);
   });
 
-  it('two units moving into the same hex: one gets there, the other is blocked', () => {
-    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('b', 'infantry', 'players', 4, 5)]);
-    s.orders = { a: { kind: 'move', path: [{ q: 3, r: 5 }] }, b: { kind: 'move', path: [{ q: 3, r: 5 }] } };
+  it('friends can stack up to the terrain limit; a full hex is blocked', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('b', 'infantry', 'players', 3, 5), unit('c', 'infantry', 'players', 4, 5), unit('d', 'infantry', 'players', 3, 6)]);
+    s.map.tiles['3,5'] = 'hills'; // limit 2, already holds b
+    const v = visibleHexes(s.map, s.units, 'players');
+    expect(validateOrder(s.map, s.units, v, s.units[0], { kind: 'move', path: [{ q: 3, r: 5 }] }).ok).toBe(true);
+    s.units.push(unit('e', 'infantry', 'players', 3, 5));
+    expect(reachableHexes(s.map, s.units, s.units[0]).cost.has('3,5')).toBe(false);
+  });
+
+  it('simultaneous moves into a hex stop at the stacking limit', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('b', 'infantry', 'players', 4, 5), unit('c', 'infantry', 'players', 3, 4)]);
+    s.map.tiles['3,5'] = 'forest'; // limit 2
+    const to = { kind: 'move' as const, path: [{ q: 3, r: 5 }] };
+    s.orders = { a: to, b: to, c: to };
     const { state, events } = resolveTurn(s);
-    const positions = state.units.map((u) => hexKey(u.pos));
-    expect(positions.filter((p) => p === '3,5')).toHaveLength(1);
-    expect(events.some((e) => e.type === 'moveBlocked')).toBe(true);
+    expect(state.units.filter((u) => hexKey(u.pos) === '3,5')).toHaveLength(2);
+    expect(events.filter((e) => e.type === 'moveBlocked' && e.reason === 'full')).toHaveLength(1);
   });
 });
 

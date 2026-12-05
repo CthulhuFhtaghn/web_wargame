@@ -2,7 +2,7 @@ import { hexDistance, hexKey, type Hex } from './hex.ts';
 import { TERRAIN_COVER } from './data.ts';
 import { createRng, type Rng } from './rng.ts';
 import {
-  damagePerHit, hasAbility, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
+  damagePerHit, hasAbility, stackLimit, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
 
@@ -33,10 +33,11 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
       const next = m.path[step];
       if (!next) { m.done = true; continue; }
       const units = alive();
-      const blocker = units.find((u) => u.id !== m.unit.id && hexKey(u.pos) === hexKey(next));
+      const there = units.filter((u) => u.id !== m.unit.id && hexKey(u.pos) === hexKey(next));
       const zoc = zocHexes(units, m.unit.side);
-      if (blocker) {
-        events.push({ type: 'moveBlocked', unitId: m.unit.id, at: m.unit.pos, reason: 'occupied' });
+      const enemyThere = there.some((u) => u.side !== m.unit.side);
+      if (enemyThere || there.length >= stackLimit(state.map, next)) {
+        events.push({ type: 'moveBlocked', unitId: m.unit.id, at: m.unit.pos, reason: enemyThere ? 'occupied' : 'full' });
         m.done = true;
         continue;
       }

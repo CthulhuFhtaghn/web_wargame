@@ -108,5 +108,11 @@ export const MOVE_COST: Record<Terrain, Record<MoveType, number>> = {
 /** Terrain cover, added to the target's resistance. */
 export const TERRAIN_COVER: Record<Terrain, number> = { plain: 0, forest: 30, hills: 20, water: 0 };
 
+/**
+ * Stacking: how many units of ONE side may share a hex. Enemies never share a hex.
+ * Proposed values, tune freely: open ground fits a bigger force, forest and hills are cramped.
+ */
+export const STACK_LIMIT: Record<Terrain, number> = { plain: 3, forest: 2, hills: 2, water: 0 };
+
 export const DEFEND_BONUS = 15;
 export const RANGE_PENALTY_PER_HEX = 10;

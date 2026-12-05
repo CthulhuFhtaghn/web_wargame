@@ -41,7 +41,7 @@ export interface GameState {
 
 export type TurnEvent =
   | { type: 'move'; unitId: string; from: Hex; path: Hex[] }
-  | { type: 'moveBlocked'; unitId: string; at: Hex; reason: 'occupied' | 'zoc' }
+  | { type: 'moveBlocked'; unitId: string; at: Hex; reason: 'occupied' | 'full' | 'zoc' }
   | { type: 'attack'; attackerId: string; targetId: string; returnFire: boolean; shots: number; hits: number; saved: number; damage: number }
   | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'targetGone' }
   | { type: 'destroyed'; unitId: string };

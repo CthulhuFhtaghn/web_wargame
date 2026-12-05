@@ -49,13 +49,13 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 
 | Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | Special abilities |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Infantry Battalion | 10 | 3 | Foot | Soft | 20 | 1 | 2 | Rifles ×8; Machine guns ×2; Mortars ×1 | — |
-| Motorized Infantry | 9 | 5 | Wheeled | Soft | 15 | 1 | 2 | Rifles ×6; Machine guns ×3 | — |
-| Light Tanks | 8 | 6 | Tracked | Armored 40 | 15 | 8 | 3 | Light guns ×3; Coaxial MGs ×3 | Breakthrough |
-| Medium Tanks | 8 | 5 | Tracked | Armored 60 | 10 | 8 | 2 | Main guns ×2; Coaxial MGs ×3 | Breakthrough |
-| Recon Battalion | 6 | 7 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage |
-| Anti-Tank Battalion | 6 | 3 | Foot | Soft | 15 | 1 | 2 | AT guns ×3 | — |
-| Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire |
+| Infantry Battalion | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2; Mortars ×1 | — |
+| Motorized Infantry | 9 | 3 | Wheeled | Soft | 15 | 1 | 1 | Rifles ×6; Machine guns ×3 | — |
+| Light Tanks | 8 | 4 | Tracked | Armored 40 | 15 | 8 | 2 | Light guns ×3; Coaxial MGs ×3 | Breakthrough |
+| Medium Tanks | 8 | 3 | Tracked | Armored 60 | 10 | 8 | 1 | Main guns ×2; Coaxial MGs ×3 | Breakthrough |
+| Recon Battalion | 6 | 5 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage |
+| Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | — |
+| Field Artillery | 6 | 1 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire |
 
 ### Player weapon profiles
 
@@ -63,14 +63,14 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | --- | --- | --- | --- | --- | --- |
 | Rifles | 30 | 0 | 1 | 1 | Infantry, Motorized Infantry |
 | Carbines | 25 | 0 | 1 | 1 | Recon |
-| Machine guns | 40 | 10 | 1 | 2 | Infantry, Motorized Infantry |
-| Armored-car MGs | 35 | 10 | 1 | 2 | Recon |
+| Machine guns | 40 | 10 | 1 | 1 | Infantry, Motorized Infantry |
+| Armored-car MGs | 35 | 10 | 1 | 1 | Recon |
 | Coaxial MGs | 35 | 10 | 1 | 1 | Light Tanks, Medium Tanks |
-| Mortars | 25 | 10 | 2 | 3 | Infantry |
-| Light guns | 40 | 25 | 1 | 2 | Light Tanks |
+| Mortars | 25 | 10 | 2 | 2 | Infantry |
+| Light guns | 40 | 25 | 1 | 1 | Light Tanks |
 | Main guns | 45 | 40 | 2 | 2 | Medium Tanks |
 | AT guns | 45 | 55 | 3 | 2 | Anti-Tank |
-| Howitzers | 35 | 30 | 2 | 2–6 | Field Artillery |
+| Howitzers | 35 | 30 | 2 | 2–4 | Field Artillery |
 
 ## Monster units
 
@@ -78,9 +78,9 @@ Monsters have few types and mostly short-range attacks, so the AI only needs to 
 
 | Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | AI role |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crawlers | 12 | 4 | Foot | Soft | 15 | 1 | 2 | Claws ×8 | Mass, rush the nearest target |
-| Carapace Crawlers | 10 | 3 | Foot | Armored 85 | 15 | 2 | 2 | Mandibles ×6 | Lead crawler waves, soak fire |
-| Hermit Tank | 12 | 2 | Tracked | Armored 90 | 5 | 12 | 3 | Claws ×4; Heavy cannon ×1 | Slow breaker, hit the strongest position |
+| Crawlers | 12 | 3 | Foot | Soft | 15 | 1 | 1 | Claws ×8 | Mass, rush the nearest target |
+| Carapace Crawlers | 10 | 2 | Foot | Armored 85 | 15 | 2 | 1 | Mandibles ×6 | Lead crawler waves, soak fire |
+| Hermit Tank | 12 | 2 | Tracked | Armored 90 | 5 | 12 | 2 | Claws ×4; Heavy cannon ×1 | Slow breaker, hit the strongest position |
 
 ### Monster weapon profiles
 

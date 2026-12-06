@@ -109,15 +109,36 @@ describe('rivers', () => {
     expect(stepCost(s.map, s.units[1], { q: 3, r: 5 }, { q: 4, r: 5 })).toBe(1);
   });
 
-  it('only an assault across a river is penalised, fire and bridges are not', () => {
+  it('only an assault across a river is penalised, less over a bridge', () => {
     const s = openBattle([unit('a', 'infantry', 'players', 3, 5), unit('m', 'crawlers', 'monsters', 4, 5, 12)]);
     const fire = expectedDamage(s.units[0], s.units[1], s.map, false);
     const assault = expectedDamage(s.units[0], s.units[1], s.map, false, true);
     river(s);
     expect(expectedDamage(s.units[0], s.units[1], s.map, false)).toBeCloseTo(fire);
     expect(expectedDamage(s.units[0], s.units[1], s.map, false, true)).toBeLessThan(assault);
+    const unbridged = expectedDamage(s.units[0], s.units[1], s.map, false, true);
     s.map.bridges = [...s.map.rivers];
-    expect(expectedDamage(s.units[0], s.units[1], s.map, false, true)).toBeCloseTo(assault);
+    // A bridge softens the penalty but does not remove it.
+    const bridged = expectedDamage(s.units[0], s.units[1], s.map, false, true);
+    expect(bridged).toBeGreaterThan(unbridged);
+    expect(bridged).toBeLessThan(assault);
+  });
+
+  it("artillery and AT can't assault", () => {
+    const s = openBattle([unit('a', 'antiTank', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
+    const all = new Set(Object.keys(s.map.tiles));
+    expect(validateOrder(s.map, s.units, all, s.units[0], { kind: 'attack', targetId: 'm', assault: true }).ok).toBe(false);
+    expect(validateOrder(s.map, s.units, all, s.units[0], { kind: 'attack', targetId: 'm' }).ok).toBe(true);
+  });
+
+  it('a tank crosses the demo map bridges', () => {
+    const s = createDemoBattle(1);
+    const tank = { ...s.units.find((u) => u.type === 'mediumTanks')! };
+    for (const e of s.map.bridges) {
+      const [a, b] = e.split('|').map((k) => { const [q, r] = k.split(',').map(Number); return { q, r }; });
+      tank.pos = a;
+      expect(reachableHexes(s.map, [tank], tank).cost.has(hexKey(b))).toBe(true);
+    }
   });
 
   it('the demo map has a river with two bridges', () => {

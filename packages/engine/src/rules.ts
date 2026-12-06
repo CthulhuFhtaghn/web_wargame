@@ -1,6 +1,6 @@
 import { edgeKey, hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
 import {
-  DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
+  BRIDGE_ASSAULT_PENALTY, DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
   type Ability, type Side, type UnitType, type WeaponProfile,
 } from './data.ts';
 import type { GameMap, Order, Unit } from './types.ts';
@@ -39,7 +39,7 @@ export const hasMeleeWeapons = (u: Unit) => unitType(u).weapons.some(({ weapon }
 /** Can `u` attack `target` at all: by fire, or by assault if adjacent. */
 export const canAttack = (u: Unit, target: Unit) => {
   const d = hexDistance(u.pos, target.pos);
-  return weaponsInRange(u, d).length > 0 || (d === 1 && weaponsInRange(u, d, true).length > 0);
+  return weaponsInRange(u, d).length > 0 || (d === 1 && !hasAbility(u, 'cantAssault') && weaponsInRange(u, d, true).length > 0);
 };
 
 /** Units with melee weapons (Crawlers, Hermit Tank) always attack by assault. */
@@ -155,6 +155,24 @@ export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reacha
   return { cost, prev };
 };
 
+/** Why `mover` can't step into the adjacent hex `to` this turn (null if it can, or `to` is not adjacent). */
+export const whyCantStep = (map: GameMap, units: Unit[], mover: Unit, to: Hex): string | null => {
+  if (hexDistance(mover.pos, to) !== 1) return null;
+  const terrain = terrainAt(map, to);
+  if (!terrain) return null;
+  const k = hexKey(to);
+  const others = units.filter((u) => u.hp > 0 && u.id !== mover.id);
+  if (others.some((u) => u.side !== mover.side && hexKey(u.pos) === k)) return null;
+  const cost = stepCost(map, mover, mover.pos, to);
+  if (!Number.isFinite(cost)) return crossesRiver(map, mover.pos, to) ? 'Vehicles cross rivers only by a bridge' : "This unit can't enter that terrain";
+  if ((friendlyCounts(others, mover.side).get(k) ?? 0) >= STACK_LIMIT[terrain]) return 'That hex is full';
+  const zoc = zocHexes(units, mover.side);
+  if (zoc.has(hexKey(mover.pos)) && zoc.has(k) && !hasAbility(mover, 'disengage'))
+    return "Can't move from one enemy zone of control straight into another";
+  if (cost > unitType(mover).mp) return `Not enough MP (needs ${cost})`;
+  return null;
+};
+
 export const pathTo = (r: Reachable, target: Hex): Hex[] | null => {
   let k = hexKey(target);
   if (!r.cost.has(k)) return null;
@@ -173,9 +191,15 @@ export interface ShotContext {
   distance: number;
   targetTerrainCover: number;
   targetDefending: boolean;
-  /** Assault across an unbridged river. */
-  acrossRiver?: boolean;
+  /** Assault across a river edge: full penalty without a bridge, a smaller one over a bridge. */
+  riverPenalty?: number;
 }
+
+export const riverAssaultPenalty = (map: GameMap, a: Hex, b: Hex): number => {
+  const e = edgeKey(a, b);
+  if (!map.rivers.includes(e)) return 0;
+  return map.bridges.includes(e) ? BRIDGE_ASSAULT_PENALTY : RIVER_ASSAULT_PENALTY;
+};
 
 export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDefending: boolean, assault = false): ShotContext => {
   const distance = hexDistance(attacker.pos, target.pos);
@@ -184,7 +208,7 @@ export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDe
     targetTerrainCover: TERRAIN_COVER[terrainAt(map, target.pos)],
     targetDefending,
     // The river only hampers an assault across it, not fire.
-    acrossRiver: assault && distance === 1 && crossesRiver(map, attacker.pos, target.pos),
+    riverPenalty: assault && distance === 1 ? riverAssaultPenalty(map, attacker.pos, target.pos) : 0,
   };
 };
 
@@ -194,7 +218,7 @@ export const hitChance = (w: WeaponProfile, target: Unit, ctx: ShotContext): num
     ctx.targetTerrainCover +
     (ctx.targetDefending ? DEFEND_BONUS : 0) +
     RANGE_PENALTY_PER_HEX * Math.max(0, ctx.distance - 1) +
-    (ctx.acrossRiver ? RIVER_ASSAULT_PENALTY : 0);
+    (ctx.riverPenalty ?? 0);
   return w.accuracy / (w.accuracy + resistance);
 };
 
@@ -244,6 +268,7 @@ export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<str
       if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Target is not visible' };
       const d = hexDistance(unit.pos, target.pos);
       const assault = !!order.assault || mustAssault(unit);
+      if (assault && hasAbility(unit, 'cantAssault')) return { ok: false, error: "This unit can't assault" };
       if (assault && d !== 1) return { ok: false, error: 'Assault needs an adjacent target' };
       if (weaponsInRange(unit, d, assault).length === 0) return { ok: false, error: 'Target is out of range' };
       return { ok: true, order: assault ? { kind: 'attack', targetId: target.id, assault: true } : { kind: 'attack', targetId: target.id } };

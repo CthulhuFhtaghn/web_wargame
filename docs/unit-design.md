@@ -24,11 +24,11 @@ resistance = defence + terrain\ cover + defend\ order + range\ penalty
 
 Terrain cover: forest +30, hills +20, open 0.
 
-**Rivers.** Rivers run along hex edges, not through hexes. Crossing a river edge costs +1 MP; vehicles (Can't Cross Rivers) may cross only by a bridge. A bridge removes both the extra MP and the combat penalty. Major (impassable) rivers are not in the game yet.
+**Rivers.** Rivers run along hex edges, not through hexes. Crossing a river edge costs +1 MP; vehicles (Can't Cross Rivers) may cross only by a bridge. A bridge removes the extra MP and lowers the assault penalty. Major (impassable) rivers are not in the game yet.
 
 - Defend order: +15 while the unit holds a defend order.
 - Range penalty: +10 per hex beyond the first, the same for every weapon.
-- River penalty: +20 when the target is **assaulted** across a river edge without a bridge. Ordinary fire is never affected.
+- River penalty: +20 when the target is **assaulted** across a river edge without a bridge, +10 when assaulted over a bridge. Ordinary fire is never affected.
 
 **Assault.** An attack on an adjacent target can be declared as an assault (an extra option of the attack order). Units with melee weapons (Crawlers, Hermit Tank) always assault.
 - Melee weapons (marked *Melee*) are used only in an assault, never for ordinary fire or ordinary return fire.
@@ -63,8 +63,8 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | Light Tanks | 8 | 4 | Tracked | Armored 40 | 15 | 8 | 2 | Light guns ×3; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
 | Medium Tanks | 8 | 3 | Tracked | Armored 60 | 10 | 8 | 1 | Main guns ×2; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
 | Recon Battalion | 6 | 5 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage; Can't Cross Rivers |
-| Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | — |
-| Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire; Can't Cross Rivers |
+| Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | Can't Use Assault |
+| Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire; Can't Cross Rivers; Can't Use Assault |
 
 ### Player weapon profiles
 
@@ -112,6 +112,7 @@ Only player units have special abilities. Passive abilities are always on; toggl
 | Deploy | Field Artillery | Passive | Cannot fire in a turn it has moved. |
 | No Return Fire | Field Artillery | Passive | A unit attacked by Field Artillery cannot fire back at it, and Field Artillery never fires back when it is attacked. |
 | Can't Cross Rivers | Motorized Infantry, Light Tanks, Medium Tanks, Recon Battalion, Field Artillery | Passive | Vehicles cross a river only by a bridge. |
+| Can't Use Assault | Anti-Tank Battalion, Field Artillery | Passive | The unit attacks only by fire, never by assault. |
 
 ## Balance notes
 

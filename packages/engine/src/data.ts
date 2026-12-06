@@ -4,7 +4,7 @@
 export type Side = 'players' | 'monsters';
 export type MoveType = 'foot' | 'wheeled' | 'tracked';
 export type Terrain = 'plain' | 'forest' | 'hills' | 'water';
-export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire' | 'cantCrossRivers';
+export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire' | 'cantCrossRivers' | 'cantAssault';
 
 export interface WeaponProfile {
   id: string;
@@ -81,10 +81,10 @@ export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
       weapons: [{ weapon: 'carbines', count: 4 }, { weapon: 'acMg', count: 2 }], abilities: ['disengage', 'cantCrossRivers'] }),
     u({ id: 'antiTank', name: 'Anti-Tank Battalion', short: 'AT', symbol: 'antitank', side: 'players',
       hp: 6, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'atGuns', count: 3 }], abilities: [] }),
+      weapons: [{ weapon: 'atGuns', count: 3 }], abilities: ['cantAssault'] }),
     u({ id: 'artillery', name: 'Field Artillery', short: 'ART', symbol: 'artillery', side: 'players',
       hp: 6, mp: 2, moveType: 'wheeled', armor: 0, defence: 10, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire', 'cantCrossRivers'] }),
+      weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire', 'cantCrossRivers', 'cantAssault'] }),
     u({ id: 'crawlers', name: 'Crawlers', short: 'CRW', symbol: 'monster', side: 'monsters',
       hp: 12, mp: 3, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'claws', count: 8 }], abilities: [] }),
@@ -119,4 +119,6 @@ export const DEFEND_BONUS = 15;
 export const RIVER_CROSSING_COST = 1;
 /** Added to the target's resistance when it is assaulted across a river (no bridge). */
 export const RIVER_ASSAULT_PENALTY = 20;
+/** Assault over a bridge: smaller, but still a penalty. */
+export const BRIDGE_ASSAULT_PENALTY = 10;
 export const RANGE_PENALTY_PER_HEX = 10;

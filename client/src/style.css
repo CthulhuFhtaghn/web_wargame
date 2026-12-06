@@ -65,10 +65,11 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 #toast.show { opacity: 1; }
 #hint { position: absolute; z-index: 2; top: 8px; left: 12px; font-size: 12px; color: var(--muted); pointer-events: none; }
 
-#overlay { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
+#overlay { position: fixed; z-index: 5; top: 64px; left: 50%; transform: translateX(-50%); pointer-events: none; }
 #overlay[hidden] { display: none; }
-#overlay .box { background: var(--panel); padding: 28px 36px; border-radius: 10px; text-align: center; border: 1px solid var(--line); }
-#overlay h1 { margin: 0 0 14px; }
+#overlay .box { pointer-events: auto; position: relative; background: var(--panel); padding: 16px 40px 18px; border-radius: 10px; text-align: center; border: 1px solid var(--gold); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+#overlay .box .x { position: absolute; top: 8px; right: 8px; }
+#overlay h1 { margin: 0 0 10px; font-size: 24px; }
 
 /* Map */
 .hex { stroke: #0c0f12; stroke-width: 1; }

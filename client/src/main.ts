@@ -1,7 +1,7 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
-  reachableHexes, stackLimit, unitType, MOVE_COST, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
-  canAttack, hasAbility, mustAssault,
+  reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
+  canAttack, hasAbility, mustAssault, whyCantStep,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -22,6 +22,8 @@ let hoverKey: string | null = null;
 let panX = 0, panY = 0, zoom = 1;
 let panMoved = false;
 let centred = false;
+/** The player hid the victory/defeat banner. */
+let resultClosed = false;
 let historyLoaded = false;
 /** Turn replay in progress (the map then shows replay.units instead of view.units). */
 let replay: Replay | null = null;
@@ -140,7 +142,7 @@ const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && c
 /** Assault is the only way to attack: melee units, or a target reachable only by melee weapons. */
 const assaultOnly = (u: Unit, t: Unit) => mustAssault(u) || weaponsInRange(u, hexDistance(u.pos, t.pos)).length === 0;
 /** Both fire and assault are possible: the order gets an "Assault" option. */
-const assaultOptional = (u: Unit, t: Unit) => hexDistance(u.pos, t.pos) === 1 && !assaultOnly(u, t);
+const assaultOptional = (u: Unit, t: Unit) => hexDistance(u.pos, t.pos) === 1 && !assaultOnly(u, t) && !hasAbility(u, 'cantAssault');
 const attackOrder = (targetId: string, assault: boolean): Order => (assault ? { kind: 'attack', targetId, assault: true } : { kind: 'attack', targetId });
 
 /** Expected outcome of an attack, as a range: the low end if the target defends (no order), the high end if it does not. */
@@ -347,6 +349,10 @@ svg.addEventListener('click', (e) => {
       return issue(sel, attackOrder(t.id, assaultOnly(sel, t)));
     }
     if (k !== hexKey(sel.pos) && reachFor(sel).cost.has(k)) return issue(sel, { kind: 'move', path: [parseHexKey(k)] });
+    // An adjacent hex the unit can't enter: say why (river, zone of control, MP…), keep the unit selected.
+    // (Only for an empty hex: a click on a hex with units still selects them.)
+    const why = here.length ? null : whyCantStep(view.map, view.units, sel, parseHexKey(k));
+    if (why) return toast(why);
   }
   // No order possible here: select something in this hex instead.
   // Repeated clicks cycle through the hex's units and then the hex itself; a click on the selected empty hex clears it.
@@ -469,7 +475,27 @@ wrap.addEventListener('wheel', (e) => {
   let pinch: { d: number; zoom: number; wx: number; wy: number } | null = null;
   let longPressed = false;
   const pt = (t: Touch) => { const r = wrap.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
+  // Touch events keep going to the element the finger first touched, even if the map is redrawn and that
+  // hex is no longer in the page. So move/end handlers are attached to that element itself, not to the map box
+  // (otherwise dragging that starts on a hex can stop working; only the empty background would pan).
+  const bound = new Set<EventTarget>();
+  const bind = (t: EventTarget) => {
+    if (bound.has(t)) return;
+    bound.add(t);
+    t.addEventListener('touchmove', move as EventListener, { passive: false });
+    t.addEventListener('touchend', end as EventListener, { passive: false });
+    t.addEventListener('touchcancel', end as EventListener, { passive: false });
+  };
+  const unbindAll = () => {
+    for (const t of bound) {
+      t.removeEventListener('touchmove', move as EventListener);
+      t.removeEventListener('touchend', end as EventListener);
+      t.removeEventListener('touchcancel', end as EventListener);
+    }
+    bound.clear();
+  };
   wrap.addEventListener('touchstart', (e) => {
+    bind(e.target!);
     closeMenuIfOutside(e.target as Node);
     if (e.touches.length === 1) {
       const t = e.touches[0];
@@ -494,7 +520,7 @@ wrap.addEventListener('wheel', (e) => {
       pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom, wx: (mx - panX) / zoom, wy: (my - panY) / zoom };
     }
   }, { passive: true });
-  wrap.addEventListener('touchmove', (e) => {
+  const move = (e: TouchEvent) => {
     e.preventDefault();
     if (pinch && e.touches.length >= 2) {
       const a = pt(e.touches[0]), b = pt(e.touches[1]);
@@ -509,18 +535,17 @@ wrap.addEventListener('wheel', (e) => {
       if (!panMoved && Math.hypot(dx, dy) > 8) { panMoved = true; clearTimeout(t1.timer); }
       if (panMoved) { panX = t1.px + dx; panY = t1.py + dy; applyPan(); }
     }
-  }, { passive: false });
+  };
   const end = (e: TouchEvent) => {
     if (t1) clearTimeout(t1.timer);
     if (e.touches.length === 0) {
+      unbindAll();
       t1 = null;
       pinch = null;
       // A drag, pinch or long press must not turn into a click on the map.
       if (panMoved || longPressed) { e.preventDefault(); setTimeout(() => (panMoved = false), 50); }
     }
   };
-  wrap.addEventListener('touchend', end, { passive: false });
-  wrap.addEventListener('touchcancel', end, { passive: false });
 }
 
 svg.addEventListener('mousemove', (e) => {
@@ -587,7 +612,7 @@ function riverNote(k: string) {
   const mine = (e: string) => e.split('|').includes(k);
   const r = m.rivers.filter(mine).length, b = m.bridges.filter(mine).length;
   if (!r) return '';
-  return `<div class="muted" style="margin-bottom:6px">River on ${r} edge${r > 1 ? 's' : ''}${b ? `, ${b} bridge${b > 1 ? 's' : ''}` : ''}. Crossing costs +${RIVER_CROSSING_COST} MP, vehicles only by bridge; an assault across it gets +${RIVER_ASSAULT_PENALTY} to the defender's resistance.</div>`;
+  return `<div class="muted" style="margin-bottom:6px">River on ${r} edge${r > 1 ? 's' : ''}${b ? `, ${b} bridge${b > 1 ? 's' : ''}` : ''}. Crossing costs +${RIVER_CROSSING_COST} MP, vehicles only by bridge; an assault across it gets +${RIVER_ASSAULT_PENALTY} to the defender's resistance (+${BRIDGE_ASSAULT_PENALTY} over a bridge).</div>`;
 }
 
 function renderHexPanel(el: HTMLElement, k: string) {
@@ -624,7 +649,7 @@ function renderUnitPanel() {
   const weapons = currentWeapons(u)
     .map(({ weapon, count, max }) => `<tr><td>${weapon.name}</td><td>${count}/${max}</td><td>${weapon.minRange > 1 ? weapon.minRange + '–' : ''}${weapon.maxRange}</td><td>${weapon.accuracy}</td><td>${weapon.penetration}</td><td>${weapon.damage}</td></tr>`)
     .join('');
-  const abilityName: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers" };
+  const abilityName: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault" };
   const slot = slots.find((s) => s.id === u.owner);
   let html = `<h3>${own ? (mine(u) ? 'Your battalion' : 'Ally: ' + (slot?.player ?? slot?.name)) : 'Enemy'}</h3>
     <h2>${label(u.id)}</h2>
@@ -734,9 +759,14 @@ function renderTopbar() {
     ? (!mySlot ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? 'Tap a hex to move, an enemy to attack. Long press: hex menu' : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
     : !mySlot ? 'All seats are taken: you are a spectator.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
   const ov = $('overlay');
-  ov.hidden = view.status === 'orders';
-  if (view.status !== 'orders') ov.innerHTML = `<div class="box"><h1>${view.status === 'won' ? 'Victory!' : 'Defeat'}</h1><button class="primary" id="again">New battle</button></div>`;
-  document.getElementById('again')?.addEventListener('click', () => link.send({ t: 'restart' }));
+  // The result is a small banner, not a modal: the battlefield stays visible and can still be inspected.
+  if (view.status === 'orders') resultClosed = false;
+  ov.hidden = view.status === 'orders' || resultClosed || !!replay;
+  if (!ov.hidden) {
+    ov.innerHTML = `<div class="box"><button class="x" id="result-close" title="Hide">✕</button><h1>${view.status === 'won' ? 'Victory!' : 'Defeat'}</h1><button class="primary" id="again">New battle</button></div>`;
+    document.getElementById('again')!.addEventListener('click', () => link.send({ t: 'restart' }));
+    document.getElementById('result-close')!.addEventListener('click', () => { resultClosed = true; renderTopbar(); });
+  }
 }
 
 $('ready').addEventListener('click', () => link.send({ t: 'ready', ready: !myReady() }));

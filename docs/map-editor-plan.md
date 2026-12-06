@@ -161,7 +161,7 @@ The client already has a mobile mode (`body.mobile`, bottom sheet with tabs, tap
 Each stage is one PR and leaves the game working.
 
 1. **Scenario format in the engine** (done). `ScenarioFile` type with forces and objectives, `validateScenario`, `scenarioToState`, map conversion, River Bridgehead as JSON (two forces, `destroyAll`), tests (round trip, the demo gives the same state, each validation error). No visible change.
-2. **Objectives and turn limit.** `checkVictory` with `destroyAll`, `hold`, `protect`, `survive` and the turn limit; objectives in `GameView`, flags on the map and an objectives block in the battle panel (desktop and mobile), "Turn 5 / 12". Monster AI heads for objective hexes when there are any. Tests for each kind.
+2. **Objectives and turn limit** (done). `checkVictory` with `destroyAll`, `hold`, `protect`, `survive` and the turn limit; objectives in `GameView`, flags on the map and an objectives block in the battle panel (desktop and mobile), "Turn 5 / 12". Monster AI heads for objective hexes when there are any. Tests for each kind.
 3. **Battle from a scenario, any number of forces.** `BattleRoom(scenario)`, `restart` with an optional scenario, `takeForce`, force picker in the top bar, a colour tint per force on the counters, title from the scenario, "Load map file" button in the battle. Tests for the server-side validation and force switching.
 4. **Client refactor.** Move map drawing and pan/zoom/touch out of `main.ts` into `client/src/map/`. No visible change; check desktop and mobile by hand.
 5. **Editor MVP (desktop).** Editor page, terrain brush + fill, river and bridge tools, forces panel and unit placement, objective tool, map size, undo/redo, autosave, download/open, validation panel, "Test battle" offline.

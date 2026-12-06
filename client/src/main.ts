@@ -1,7 +1,8 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
-  canAttack, hasAbility, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, type Stance,
+  canAttack, hasAbility, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
+  type BattleObjective,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -221,6 +222,7 @@ function renderMap() {
     if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
     if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
   }
+  html += objectivesSvg();
 
   // Trails of last turn's movement
   if (!replay) for (const e of lastRecord()?.events ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
@@ -297,6 +299,41 @@ function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0, at
   if (!order && !replay && u.side === view!.side) s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
   else if (order) s += '<circle class="order-badge" cx="18" cy="-15" r="4"/>';
   return s + '</g>';
+}
+
+/** Objective hexes: a dashed outline and a flag (gold = hold, blue = protect; grey once failed). */
+function objectivesSvg() {
+  let s = '';
+  for (const o of view!.victory.objectives) {
+    if (o.kind !== 'hold' && o.kind !== 'protect') continue;
+    const cls = `obj obj-${o.kind} obj-${o.status}`;
+    for (const h of o.hexes) {
+      const { x, y } = hexCenter(h);
+      s += `<g class="${cls}" pointer-events="none"><polygon class="obj-outline" points="${hexCorners(h)}"/>` +
+        `<path class="obj-pole" d="M${x + 12},${y - 4} v-22"/><path class="obj-flag" d="M${x + 12},${y - 26} h12 l-4,5 l4,5 h-12 z"/></g>`;
+    }
+  }
+  return s;
+}
+
+const OBJ_MARK: Record<BattleObjective['status'], string> = { pending: '○', met: '✓', failed: '✗' };
+
+/** Objectives list (Battalions tab / side panel): text, status and current progress. */
+function renderObjectives() {
+  if (!view) return;
+  const v = view.victory;
+  const rows = v.objectives.map((o) => {
+    let progress = '';
+    if (o.status === 'pending' && o.kind === 'hold') progress = ` <span class="muted">· held ${heldCount(o, view!.units)}/${o.count}</span>`;
+    if (o.status === 'pending' && o.kind === 'destroyAll') {
+      const seen = view!.units.filter((u) => u.side !== view!.side).length;
+      progress = seen ? ` <span class="muted">· ${seen} in sight</span>` : '';
+    }
+    return `<div class="obj-row obj-${o.status}"><span class="mark">${OBJ_MARK[o.status]}</span><span>${describeObjective(o, v.turnLimit)}${progress}</span></div>`;
+  });
+  const left = v.turnLimit !== undefined && view.status === 'orders'
+    ? `<div class="muted obj-turns">Turn ${view.turn} of ${v.turnLimit}${view.turn === v.turnLimit ? ': last turn' : ''}</div>` : '';
+  $('objectives').innerHTML = rows.join('') + left;
 }
 
 function riversSvg() {
@@ -640,6 +677,11 @@ function orderText(o: Order | undefined): string {
   return `${o.assault ? 'assault' : 'attack'}: ${label(o.targetId)}`;
 }
 
+function objectiveNote(k: string) {
+  const here = view!.victory.objectives.filter((o) => (o.kind === 'hold' || o.kind === 'protect') && o.hexes.some((h) => hexKey(h) === k));
+  return here.map((o) => `<div class="obj-note obj-${o.kind}">⚑ ${describeObjective(o, view!.victory.turnLimit)}</div>`).join('');
+}
+
 function riverNote(k: string) {
   const m = view!.map;
   const mine = (e: string) => e.split('|').includes(k);
@@ -663,6 +705,7 @@ function renderHexPanel(el: HTMLElement, k: string) {
       <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
     </div>
     ${riverNote(k)}
+    ${objectiveNote(k)}
     ${terrain === 'forest' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it, unless one side is on hills.</div>' : terrain === 'hills' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it. Units here see over forest.</div>' : ''}
     <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
       <tr><td>movement points</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
@@ -806,7 +849,8 @@ function renderLog() {
 
 function renderTopbar() {
   if (!view) return;
-  $('turn').textContent = isMobile ? `Turn ${view.turn}` : `· turn ${view.turn}`;
+  const limit = view.victory.turnLimit ? ` / ${view.victory.turnLimit}` : '';
+  $('turn').textContent = isMobile ? `Turn ${view.turn}${limit}` : `· turn ${view.turn}${limit}`;
   $('slots').innerHTML = slots
     .map((s) => `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''}">${s.name}: ${s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>`)
     .join('');
@@ -823,7 +867,7 @@ function renderTopbar() {
   if (view.status === 'orders') resultClosed = false;
   ov.hidden = view.status === 'orders' || resultClosed || !!replay;
   if (!ov.hidden) {
-    ov.innerHTML = `<div class="box"><button class="x" id="result-close" title="Hide">✕</button><h1>${view.status === 'won' ? 'Victory!' : 'Defeat'}</h1><button class="primary" id="again">New battle</button></div>`;
+    ov.innerHTML = `<div class="box"><button class="x" id="result-close" title="Hide">✕</button><h1>${view.status === 'won' ? 'Victory!' : 'Defeat'}</h1>${view.victory.reason ? `<p class="reason">${view.victory.reason}</p>` : ''}<button class="primary" id="again">New battle</button></div>`;
     document.getElementById('again')!.addEventListener('click', () => link.send({ t: 'restart' }));
     document.getElementById('result-close')!.addEventListener('click', () => { resultClosed = true; renderTopbar(); });
   }
@@ -997,6 +1041,7 @@ function render() {
   renderTopbar();
   renderMap();
   renderUnitPanel();
+  renderObjectives();
   renderUnitList();
   renderLog();
 }

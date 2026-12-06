@@ -3,6 +3,7 @@
 import { axialToOffset, edgeKey, hexKey, offsetToAxial, parseHexKey, type Hex } from './hex.ts';
 import { STACK_LIMIT, UNIT_TYPES, type Side, type Terrain } from './data.ts';
 import { normalizeStance } from './rules.ts';
+import { toBattleVictory } from './victory.ts';
 import type { GameMap, GameState, Stance, Unit } from './types.ts';
 
 export const SCENARIO_FORMAT = 'wargame-scenario';
@@ -155,11 +156,13 @@ export const scenarioToState = (s: ScenarioFile, seed = Date.now()): GameState =
     if (su.stance) unit.stance = normalizeStance(su.stance);
     return unit;
   };
+  const units = [...s.forces.flatMap((f) => f.units.map(place('players', f.id))), ...s.monsters.map(place('monsters', null))];
   return {
     turn: 1,
     status: 'orders',
     map: scenarioMapToGameMap(s.map),
-    units: [...s.forces.flatMap((f) => f.units.map(place('players', f.id))), ...s.monsters.map(place('monsters', null))],
+    victory: toBattleVictory(s.victory, units),
+    units,
     slots: s.forces.map((f) => ({ id: f.id, name: f.name })),
     orders: {},
     rngState: seed >>> 0,

@@ -89,7 +89,7 @@ Why this shape:
 Engine API (new file `packages/engine/src/scenarioFile.ts`):
 
 - `validateScenario(json: unknown): { ok: true; scenario: ScenarioFile } | { ok: false; errors: string[] }`: shape, map size (any width/height from 1; the server has a configurable safety cap `MAX_MAP_HEXES`, only against abuse), known terrain letters and unit types, units inside the map and not on water, stack limits (`STACK_LIMIT`), bridges only on river edges, edges inside the map, at least one force, unique force ids, every force has a unit, at least one monster, objective hexes inside the map and on passable terrain.
-- `scenarioToState(s: ScenarioFile, seed): GameState` and `stateToScenario(state, meta): ScenarioFile`.
+- `scenarioToState(s: ScenarioFile, seed): GameState`, and `scenarioMapToGameMap` / `gameMapToScenarioMap` for the map part (the editor works on the `ScenarioFile` itself, so a full `stateToScenario` is not needed).
 - `checkVictory(state)` moves out of `resolve.ts` into its own module and reads `state.victory` (copied from the scenario); `GameState` gets `victory` and the battle view shows the objectives and turns left.
 - Built-in scenarios move to `packages/engine/scenarios/*.wgmap.json`; `createDemoBattle()` becomes `scenarioToState(riverBridgehead)`. A test checks that the converted demo gives exactly the same `GameState` as the current code before the old code is deleted.
 
@@ -160,7 +160,7 @@ The client already has a mobile mode (`body.mobile`, bottom sheet with tabs, tap
 
 Each stage is one PR and leaves the game working.
 
-1. **Scenario format in the engine.** `ScenarioFile` type with forces and objectives, `validateScenario`, `scenarioToState`/`stateToScenario`, River Bridgehead as JSON (two forces, `destroyAll`), tests (round trip, the demo gives the same state, each validation error). No visible change.
+1. **Scenario format in the engine** (done). `ScenarioFile` type with forces and objectives, `validateScenario`, `scenarioToState`, map conversion, River Bridgehead as JSON (two forces, `destroyAll`), tests (round trip, the demo gives the same state, each validation error). No visible change.
 2. **Objectives and turn limit.** `checkVictory` with `destroyAll`, `hold`, `protect`, `survive` and the turn limit; objectives in `GameView`, flags on the map and an objectives block in the battle panel (desktop and mobile), "Turn 5 / 12". Monster AI heads for objective hexes when there are any. Tests for each kind.
 3. **Battle from a scenario, any number of forces.** `BattleRoom(scenario)`, `restart` with an optional scenario, `takeForce`, force picker in the top bar, a colour tint per force on the counters, title from the scenario, "Load map file" button in the battle. Tests for the server-side validation and force switching.
 4. **Client refactor.** Move map drawing and pan/zoom/touch out of `main.ts` into `client/src/map/`. No visible change; check desktop and mobile by hand.

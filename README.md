@@ -45,6 +45,10 @@ client            battle screen: Vite + TypeScript, map drawn in SVG
 
 The client detects the device on load (and on resize): a touch-first device (`pointer: coarse`, no hover) or a screen narrower than 760 px gets the mobile layout. The map fills the screen and the side panel becomes a bottom sheet with tabs (Selected / Battalions / Log). Touch controls: tap = click, drag = pan, pinch = zoom, long press = hex menu. The forecast of an attack order is shown under the order in the Selected tab. Force a layout with `?ui=mobile` or `?ui=desktop`.
 
+## Scenarios
+
+A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers and bridges on hex edges), player forces (one player commands one force), monsters and objectives. The format and its checks are in `packages/engine/src/scenarioFile.ts`; built-in scenarios live in `packages/engine/scenarios/`. The map editor that will create these files is planned in [docs/map-editor-plan.md](docs/map-editor-plan.md). Objectives are validated already but not played yet: for now a battle is won by destroying all monsters.
+
 ## Rules implemented so far
 
 Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit-design.md) and live in `packages/engine/src/data.ts`.

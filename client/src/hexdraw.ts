@@ -55,6 +55,9 @@ export const symbolSvg = (symbol: string): string => {
       return frame + '<path class="sym" d="M-13,8 L0,-8 L13,8"/>';
     case 'artillery':
       return frame + '<circle class="symfill" r="3.2"/>';
+    case 'mortar':
+      // NATO mortar: an upward arrow standing on a small circle.
+      return frame + '<path class="sym" d="M0,5 L0,-5 M-3.5,-1.5 L0,-5 L3.5,-1.5"/><circle class="sym" cy="6" r="1.6"/>';
     case 'monster':
       return '<path class="sym" d="M-11,0 Q-6,-10 0,-3 Q6,-10 11,0 Q6,10 0,3 Q-6,10 -11,0 Z"/><circle class="symfill" cx="-4" cy="0" r="1.6"/><circle class="symfill" cx="4" cy="0" r="1.6"/>';
     case 'monsterHeavy':

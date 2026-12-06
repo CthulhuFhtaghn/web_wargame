@@ -1,9 +1,9 @@
 import { edgeKey, hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
 import {
-  BRIDGE_ASSAULT_PENALTY, DEFEND_BONUS, MOVE_COST, RANGE_PENALTY_PER_HEX, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
+  BRIDGE_ASSAULT_PENALTY, DEFEND_BONUS, HEAVY_ARMOR, MOVE_COST, RANGE_PENALTY_PER_HEX, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
   type Ability, type Side, type UnitType, type WeaponProfile,
 } from './data.ts';
-import type { GameMap, Order, Unit } from './types.ts';
+import type { GameMap, Order, ReturnFireMode, Stance, Unit } from './types.ts';
 
 export const unitType = (u: Unit): UnitType => {
   const t = UNIT_TYPES[u.type];
@@ -12,6 +12,25 @@ export const unitType = (u: Unit): UnitType => {
 };
 
 export const hasAbility = (u: Unit, a: Ability) => unitType(u).abilities.includes(a);
+
+// ---------- Standing orders ----------
+
+export const DEFAULT_STANCE: Stance = { returnFire: 'any', retreatAt: 0 };
+export const RETURN_FIRE_MODES: ReturnFireMode[] = ['any', 'light', 'heavy', 'never'];
+export const stanceOf = (u: Unit): Stance => ({ ...DEFAULT_STANCE, ...u.stance });
+/** Clean up a stance sent by a client. retreatAt is a whole percentage 0–90 in steps of 10. */
+export const normalizeStance = (s: Partial<Stance> | undefined): Stance => ({
+  returnFire: RETURN_FIRE_MODES.includes(s?.returnFire as ReturnFireMode) ? s!.returnFire! : 'any',
+  retreatAt: Math.max(0, Math.min(90, Math.round((Number(s?.retreatAt) || 0) / 10) * 10)),
+});
+export const isHeavy = (u: Unit) => unitType(u).armor >= HEAVY_ARMOR;
+/** Does `u`'s return-fire setting let it fire back at `attacker`? */
+export const firesBackAt = (u: Unit, attacker: Unit): boolean => {
+  const mode = stanceOf(u).returnFire;
+  return mode === 'any' || (mode === 'light' && !isHeavy(attacker)) || (mode === 'heavy' && isHeavy(attacker));
+};
+/** Can `u` see `other` from where it stands (vision range, no line of sight yet)? */
+export const sees = (u: Unit, other: Unit) => hexDistance(u.pos, other.pos) <= unitType(u).vision;
 
 export const enemySide = (s: Side): Side => (s === 'players' ? 'monsters' : 'players');
 
@@ -260,7 +279,7 @@ export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<str
       if (!dest) return { ok: false, error: 'Empty path' };
       const path = pathTo(reachableHexes(map, knownUnits, unit), dest);
       if (!path) return { ok: false, error: 'Hex is out of reach' };
-      return { ok: true, order: { kind: 'move', path } };
+      return { ok: true, order: order.stopOnContact ? { kind: 'move', path, stopOnContact: true } : { kind: 'move', path } };
     }
     case 'attack': {
       const target = knownUnits.find((u) => u.id === order.targetId);

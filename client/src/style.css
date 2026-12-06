@@ -173,3 +173,13 @@ body.mobile #replay-bar { top: 36px; font-size: 12px; }
 body.mobile #hex-menu { min-width: 0; max-width: calc(100vw - 16px); }
 body.mobile #hex-menu button { padding: 11px 12px; }
 body.mobile button.x { line-height: 30px; padding: 0 12px; }
+
+/* Standing orders */
+.standing { margin-top: 10px; padding: 8px; border-radius: 6px; background: var(--panel2); }
+.standing h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.st-row { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
+.st-row > span { width: 76px; flex: none; color: var(--muted); }
+.st-row select { flex: 1; font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.st-row input[type=range] { flex: 1; accent-color: var(--gold); }
+.st-row .st-val { width: 60px; flex: none; text-align: right; font-size: 12px; }
+body.mobile .st-row select { padding: 7px 6px; }

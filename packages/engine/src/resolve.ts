@@ -1,7 +1,7 @@
-import { hexDistance, hexKey, type Hex } from './hex.ts';
+import { hexDistance, hexKey, neighbors as neighborsOf, type Hex } from './hex.ts';
 import { createRng } from './rng.ts';
 import {
-  damagePerHit, hasAbility, mustAssault, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
+  damagePerHit, firesBackAt, hasAbility, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
 
@@ -11,7 +11,8 @@ import type { GameState, Order, TurnEvent, Unit } from './types.ts';
  * 2. Fire: every attack (and return fire) uses health from the start of the fire phase,
  *    damage is applied at the end, so both sides shoot "at the same time".
  *    Exception: in an assault the defender fires first and the assaulter shoots with what is left.
- * 3. Surviving assaulters advance into the cleared target hex.
+ * 3. Units that fell to their retreat threshold fall back one hex.
+ * 4. Surviving assaulters advance into the cleared target hex.
  * Pure function: returns a new state, never mutates the input.
  */
 export const resolveTurn = (input: GameState): { state: GameState; events: TurnEvent[] } => {
@@ -31,6 +32,9 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     .filter((m): m is { unit: Unit; order: Extract<Order, { kind: 'move' }> } => m.order?.kind === 'move')
     .map((m) => ({
       unit: m.unit, path: m.order.path, from: m.unit.pos, done: false, travelled: [] as Hex[],
+      stopOnContact: !!m.order.stopOnContact,
+      // Enemies this unit already saw when the turn began: only new ones count as contact.
+      seen: new Set(alive().filter((e) => e.side !== m.unit.side && sees(m.unit, e)).map((e) => e.id)),
       blocked: null as Extract<TurnEvent, { type: 'moveBlocked' }> | null, tie: rng.next(), firstTime: Infinity,
     }));
 
@@ -51,11 +55,13 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   for (const { m, index } of steps) {
     if (m.done) continue;
     const next = m.path[index];
-    const stop = (reason: 'occupied' | 'full' | 'zoc', at: Hex) => {
+    const stop = (reason: 'occupied' | 'full' | 'zoc' | 'contact', at: Hex) => {
       m.blocked = { type: 'moveBlocked', unitId: m.unit.id, at, reason };
       m.done = true;
     };
     const units = alive();
+    // Stop on contact: a new enemy came into sight (by our move or theirs) before this step.
+    if (m.stopOnContact && units.some((e) => e.side !== m.unit.side && !m.seen.has(e.id) && sees(m.unit, e))) { stop('contact', m.unit.pos); continue; }
     const there = units.filter((u) => u.id !== m.unit.id && hexKey(u.pos) === hexKey(next));
     const zoc = zocHexes(units, m.unit.side);
     const enemyThere = there.some((u) => u.side !== m.unit.side);
@@ -65,6 +71,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     m.travelled.push(next);
     if (index === m.path.length - 1) m.done = true;
     else if (zoc.has(hexKey(next))) stop('zoc', next);
+    else if (m.stopOnContact && units.some((e) => e.side !== m.unit.side && !m.seen.has(e.id) && sees(m.unit, e))) stop('contact', next);
   }
   // Events in the order units started moving: each move followed by why it stopped early.
   for (const m of [...movers].sort((a, b) => a.firstTime - b.firstTime || a.tie - b.tie)) {
@@ -147,7 +154,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
       // Assault: the defender fires first (melee weapons included, against every assault);
       // the assaulter then attacks with what is left of it, rerolling misses.
       let loss = 0;
-      if (!noReturn(attacker, target) && weaponsInRange(target, 1, true).length > 0) {
+      if (!noReturn(attacker, target) && firesBackAt(target, attacker) && weaponsInRange(target, 1, true).length > 0) {
         loss = fire(target, attacker, { returnFire: true, closeCombat: true });
       }
       fire(attacker, target, { assault: true, lossBefore: loss });
@@ -159,6 +166,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
       orderOf(target)?.kind !== 'attack' &&
       !returnedFire.has(target.id) &&
       !noReturn(attacker, target) &&
+      firesBackAt(target, attacker) &&
       weaponsInRange(target, hexDistance(target.pos, attacker.pos)).length > 0;
     if (canReturn) {
       returnedFire.add(target.id);
@@ -172,10 +180,23 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     if (u.hp === 0) events.push({ type: 'destroyed', unitId: id });
   }
 
-  // ---------- 3. Assaulters advance ----------
+  // ---------- 3. Retreat on losses ----------
+  // A unit that took losses this turn and fell to its retreat threshold falls back one hex, away from the enemy.
+  const retreated = new Set<string>();
+  for (const u of alive()) {
+    const at = stanceOf(u).retreatAt;
+    if (!at || !(damage.get(u.id) ?? 0) || u.hp > (unitType(u).hp * at) / 100) continue;
+    const to = retreatHex(u);
+    if (!to) continue;
+    events.push({ type: 'retreat', unitId: u.id, from: u.pos, to });
+    u.pos = to;
+    retreated.add(u.id);
+  }
+
+  // ---------- 4. Assaulters advance ----------
   // An assaulter that survived takes the target hex if no enemy is left there and it can step in.
   for (const { attacker, target, assault } of attacks) {
-    if (!assault || attacker.hp <= 0) continue;
+    if (!assault || attacker.hp <= 0 || retreated.has(attacker.id)) continue;
     const units = state.units.filter((u) => u.hp > 0);
     const to = target.pos;
     if (units.some((u) => u.side !== attacker.side && hexKey(u.pos) === hexKey(to))) continue;
@@ -185,7 +206,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     attacker.pos = to;
   }
 
-  // ---------- 4. Cleanup ----------
+  // ---------- 5. Cleanup ----------
   state.units = state.units.filter((u) => u.hp > 0);
   state.orders = {};
   state.turn += 1;
@@ -193,4 +214,24 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   if (!state.units.some((u) => u.side === 'monsters')) state.status = 'won';
   else if (!state.units.some((u) => u.side === 'players')) state.status = 'lost';
   return { state, events };
+
+  /** Best adjacent hex to fall back to: farther from every enemy, enterable, not full. Ignores ZOC. */
+  function retreatHex(u: Unit): Hex | null {
+    const units = alive();
+    const enemies = units.filter((e) => e.side !== u.side);
+    const nearest = (h: Hex) => Math.min(...enemies.map((e) => hexDistance(h, e.pos)));
+    const now = nearest(u.pos);
+    let best: { h: Hex; d: number; cost: number; tie: number } | null = null;
+    for (const h of neighborsOf(u.pos)) {
+      const cost = stepCost(state.map, u, u.pos, h);
+      if (!Number.isFinite(cost) || cost > unitType(u).mp) continue;
+      const here = units.filter((x) => x.id !== u.id && hexKey(x.pos) === hexKey(h));
+      if (here.some((x) => x.side !== u.side) || here.length >= stackLimit(state.map, h)) continue;
+      const d = nearest(h);
+      if (d <= now) continue;
+      const c = { h, d, cost, tie: rng.next() };
+      if (!best || c.d > best.d || (c.d === best.d && (c.cost < best.cost || (c.cost === best.cost && c.tie < best.tie)))) best = c;
+    }
+    return best?.h ?? null;
+  }
 };

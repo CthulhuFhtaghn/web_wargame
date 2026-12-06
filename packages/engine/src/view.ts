@@ -1,13 +1,20 @@
 import { hexKey } from './hex.ts';
 import type { Side } from './data.ts';
 import { visibleHexes } from './rules.ts';
-import type { GameState, GameView, TurnEvent } from './types.ts';
+import type { GameState, GameView, TurnEvent, Unit } from './types.ts';
+
+/** Enemy standing orders are secret. */
+const publicUnit = (u: Unit, side: Side): Unit => {
+  if (u.side === side || !u.stance) return u;
+  const { stance: _hidden, ...rest } = u;
+  return rest;
+};
 import type { TurnRecord } from './protocol.ts';
 
 /** Fog of war: the server sends each player only what their side can see. */
 export const viewFor = (state: GameState, side: Side): GameView => {
   const visible = visibleHexes(state.map, state.units, side);
-  const units = state.units.filter((u) => u.side === side || visible.has(hexKey(u.pos)));
+  const units = state.units.filter((u) => u.side === side || visible.has(hexKey(u.pos))).map((u) => publicUnit(u, side));
   const orders = Object.fromEntries(
     Object.entries(state.orders).filter(([id]) => state.units.find((u) => u.id === id)?.side === side),
   );
@@ -19,7 +26,7 @@ export const turnRecordFor = (events: TurnEvent[], before: GameState, after: Gam
   const visible = eventsFor(events, after, side, before);
   const mentioned = new Set(visible.flatMap((e) => ('unitId' in e ? [e.unitId] : [e.attackerId, e.targetId])));
   const seenBefore = new Set(viewFor(before, side).units.map((u) => u.id));
-  const start = before.units.filter((u) => seenBefore.has(u.id) || mentioned.has(u.id));
+  const start = before.units.filter((u) => seenBefore.has(u.id) || mentioned.has(u.id)).map((u) => publicUnit(u, side));
   return { turn: before.turn, start: structuredClone(start), events: visible };
 };
 
@@ -34,6 +41,7 @@ export const eventsFor = (events: TurnEvent[], state: GameState, side: Side, bef
       case 'move':
       case 'moveBlocked':
       case 'advance':
+      case 'retreat':
         return known.has(e.unitId);
       case 'destroyed':
         return sideOf.get(e.unitId) === side || known.has(e.unitId) || events.some((x) => x.type === 'attack' && x.targetId === e.unitId && sideOf.get(x.attackerId) === side);

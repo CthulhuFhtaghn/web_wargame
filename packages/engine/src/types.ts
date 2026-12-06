@@ -2,7 +2,8 @@ import type { Hex } from './hex.ts';
 import type { Side, Terrain } from './data.ts';
 
 export type Order =
-  | { kind: 'move'; path: Hex[] } // path excludes the start hex
+  /** path excludes the start hex. stopOnContact: halt as soon as a new enemy comes into this unit's sight. */
+  | { kind: 'move'; path: Hex[]; stopOnContact?: boolean }
   /** assault: close combat on an adjacent hex; the attacker advances into it if it is cleared. */
   | { kind: 'attack'; targetId: string; assault?: boolean };
 // No order = defence (+DEFEND_BONUS to resistance).
@@ -15,6 +16,16 @@ export interface Unit {
   owner: string | null;
   pos: Hex;
   hp: number;
+  /** Standing orders, kept from turn to turn (not part of the turn order). Hidden from the enemy. */
+  stance?: Stance;
+}
+
+/** Which attackers a unit fires back at: any, only light (armor < 50, soft included), only heavy, or none. */
+export type ReturnFireMode = 'any' | 'light' | 'heavy' | 'never';
+export interface Stance {
+  returnFire: ReturnFireMode;
+  /** Retreat one hex when HP falls to this percentage of max after taking losses (0 = never). */
+  retreatAt: number;
 }
 
 export interface GameMap {
@@ -46,10 +57,11 @@ export interface GameState {
 
 export type TurnEvent =
   | { type: 'move'; unitId: string; from: Hex; path: Hex[] }
-  | { type: 'moveBlocked'; unitId: string; at: Hex; reason: 'occupied' | 'full' | 'zoc' }
+  | { type: 'moveBlocked'; unitId: string; at: Hex; reason: 'occupied' | 'full' | 'zoc' | 'contact' }
   | { type: 'attack'; attackerId: string; targetId: string; returnFire: boolean; assault?: boolean; shots: number; hits: number; saved: number; damage: number; rerolled?: number }
   | { type: 'advance'; unitId: string; from: Hex; to: Hex }
-  | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'targetGone' }
+  | { type: 'retreat'; unitId: string; from: Hex; to: Hex }
+  | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'noLineOfSight' | 'targetGone' }
   | { type: 'destroyed'; unitId: string };
 
 /** What one player is allowed to see. */

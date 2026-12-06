@@ -1,10 +1,11 @@
 // Messages between client and server (JSON over WebSocket).
-import type { GameView, Order, TurnEvent, Unit } from './types.ts';
+import type { GameView, Order, Stance, TurnEvent, Unit } from './types.ts';
 
 export type ClientMessage =
   /** token: remembered by the client so a reconnecting player gets the same slot back. */
   | { t: 'join'; token: string; name: string }
   | { t: 'order'; unitId: string; order: Order | null }
+  | { t: 'stance'; unitId: string; stance: Stance }
   | { t: 'ready'; ready: boolean }
   | { t: 'restart' };
 

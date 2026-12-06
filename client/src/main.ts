@@ -1,7 +1,7 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
-  canAttack, hasAbility, mustAssault, whyCantStep,
+  canAttack, hasAbility, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, type Stance,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -138,7 +138,7 @@ const reachFor = (u: Unit): Reachable => {
   if (reachCache?.id !== u.id || reachCache.turn !== view.turn) reachCache = { id: u.id, turn: view.turn, r: reachableHexes(view.map, view.units, u) };
   return reachCache.r;
 };
-const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && canAttack(u, t));
+const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && canAttack(u, t) && hasLineOfFire(view!.map, u, t));
 /** Assault is the only way to attack: melee units, or a target reachable only by melee weapons. */
 const assaultOnly = (u: Unit, t: Unit) => mustAssault(u) || weaponsInRange(u, hexDistance(u.pos, t.pos)).length === 0;
 /** Both fire and assault are possible: the order gets an "Assault" option. */
@@ -340,7 +340,7 @@ svg.addEventListener('click', (e) => {
   const sel = selected();
 
   if (sel && mine(sel) && canIssue()) {
-    const enemies = here.filter((u) => u.side !== sel.side && canAttack(sel, u));
+    const enemies = here.filter((u) => u.side !== sel.side && canAttack(sel, u) && hasLineOfFire(view!.map, sel, u));
     if (enemies.length) {
       // In an enemy stack, aim at the target we expect to hurt most.
       const dmg = (t: Unit) => expectedDamage(sel, t, view!.map, false, assaultOnly(sel, t));
@@ -421,6 +421,38 @@ function openMenu(k: string, x: number, y: number) {
   menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
 }
+const HELP: Record<string, string> = {
+  contact: `<div class="info"><b>Stop on contact</b>
+  <ul>
+    <li>The unit stops as soon as an enemy it didn't see at the start of the turn comes into its sight.</li>
+    <li>It keeps the part of the move already made.</li>
+  </ul></div>`,
+  returnFire: `<div class="info"><b>Return fire</b> <span class="muted">(standing order, kept every turn)</span>
+  <ul>
+    <li>Whom the unit fires back at when attacked: anyone, only light targets (armor below ${HEAVY_ARMOR}, soft included), only heavy ones, or never.</li>
+  </ul></div>`,
+  retreat: `<div class="info"><b>Retreat on losses</b> <span class="muted">(standing order, kept every turn)</span>
+  <ul>
+    <li>If the unit takes losses and its HP falls to this level, it falls back one hex away from the enemy at the end of the turn.</li>
+    <li>Off: the unit holds its ground.</li>
+  </ul></div>`,
+};
+const RF_LABEL: Record<Stance['returnFire'], string> = { any: 'Any targets', light: 'Light armor only', heavy: 'Heavy armor only', never: 'Never' };
+
+function setStance(u: Unit, patch: Partial<Stance>) {
+  u.stance = { ...stanceOf(u), ...patch }; // optimistic; the server echoes the real state
+  link.send({ t: 'stance', unitId: u.id, stance: u.stance });
+}
+
+function setStopOnContact(u: Unit, on: boolean) {
+  const o = view?.orders[u.id];
+  if (o?.kind !== 'move') return;
+  const keep = selectedId;
+  issue(u, on ? { kind: 'move', path: o.path, stopOnContact: true } : { kind: 'move', path: o.path });
+  if (keep === u.id) selectUnit(u.id);
+  render();
+}
+
 const ASSAULT_HELP = `<div class="info"><b>Assault</b>
   <ul>
     <li>Both sides use their melee weapons.</li>
@@ -566,8 +598,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- Side panels ----------
-const BLOCK_TEXT = { zoc: 'enemy zone of control', occupied: 'path blocked by the enemy', full: 'hex is full' } as const;
-const FAIL_TEXT = { outOfRange: 'target out of range', notVisible: 'target not visible', targetGone: 'target is gone' } as const;
+const BLOCK_TEXT = { zoc: 'enemy zone of control', occupied: 'path blocked by the enemy', full: 'hex is full', contact: 'enemy spotted' } as const;
+const FAIL_TEXT = { outOfRange: 'target out of range', notVisible: 'target not visible', noLineOfSight: 'no line of sight', targetGone: 'target is gone' } as const;
 let historyOpen = false;
 
 /** One line of a unit's history, written from that unit's point of view. */
@@ -577,6 +609,7 @@ function historyLine(id: string, e: TurnEvent): string | null {
     case 'moveBlocked': return e.unitId === id ? `<span class="muted">stopped: ${BLOCK_TEXT[e.reason]}</span>` : null;
     case 'destroyed': return e.unitId === id ? '<b class="bad">destroyed</b>' : null;
     case 'advance': return e.unitId === id ? 'advanced into the captured hex' : null;
+    case 'retreat': return e.unitId === id ? '<span class="bad">retreated after losses</span>' : null;
     case 'attackFailed': return e.attackerId === id ? `<span class="muted">attack on ${label(e.targetId)} failed: ${FAIL_TEXT[e.reason]}</span>` : null;
     case 'attack':
       if (e.attackerId === id)
@@ -630,6 +663,7 @@ function renderHexPanel(el: HTMLElement, k: string) {
       <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
     </div>
     ${riverNote(k)}
+    ${terrain === 'forest' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it, unless one side is on hills.</div>' : terrain === 'hills' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it. Units here see over forest.</div>' : ''}
     <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
       <tr><td>movement points</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
     ${here.length ? '<h3 style="margin-top:10px">Units</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
@@ -678,11 +712,26 @@ function renderUnitPanel() {
       if (mine(u) && canIssue() && assaultOptional(u, tgt))
         html += `<div class="order-opt"><label><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault</label><button class="help" data-act="assault-help" title="What does an assault do?">?</button></div>`;
     }
+    if (o?.kind === 'move' && mine(u) && canIssue())
+      html += `<div class="order-opt"><label><input type="checkbox" data-act="contact" ${o.stopOnContact ? 'checked' : ''}> Stop on contact</label><button class="help" data-help="contact" title="What is this?">?</button></div>`;
+    else if (o?.kind === 'move' && o.stopOnContact) html += '<div class="order-sum muted">Stops on contact</div>';
+    // Standing orders: not part of the turn order, kept until changed.
+    const st = stanceOf(u);
+    const editable = mine(u) && canIssue();
+    const dis = editable ? '' : 'disabled';
+    const retreatLabel = (v: number) => (v ? `HP ≤ ${v}%` : 'Off');
+    html += `<div class="standing"><h3>Standing orders</h3>
+      <div class="st-row"><span>Return fire</span><select data-act="rf" ${dis}>${(Object.keys(RF_LABEL) as Stance['returnFire'][])
+        .map((m) => `<option value="${m}" ${st.returnFire === m ? 'selected' : ''}>${RF_LABEL[m]}</option>`).join('')}</select><button class="help" data-help="returnFire" title="What is this?">?</button></div>
+      <div class="st-row"><span>Retreat</span><input type="range" min="0" max="90" step="10" value="${st.retreatAt}" data-act="retreat" ${dis}><b class="st-val">${retreatLabel(st.retreatAt)}</b><button class="help" data-help="retreat" title="What is this?">?</button></div>
+    </div>`;
     if (mine(u)) {
       // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
       const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;
       if (hovered && hovered.side !== u.side) {
-        if (canAttack(u, hovered)) {
+        if (canAttack(u, hovered) && !hasLineOfFire(view.map, u, hovered)) {
+          html += `<div class="preview">No line of sight to ${label(hovered.id)}: forest or hills in between</div>`;
+        } else if (canAttack(u, hovered)) {
           const line = (assault: boolean) => {
             const f = attackForecast(u, hovered, assault);
             return `<div>${assault ? 'Assault' : 'Fire'}: deal ≈ <b>${f.dealt}</b>, take ≈ <b>${f.taken}</b> <span class="muted">${f.returnNote}</span></div>`;
@@ -701,6 +750,16 @@ function renderUnitPanel() {
     openInfo(ASSAULT_HELP, r.left, r.bottom + 6);
   });
   el.querySelector<HTMLInputElement>('[data-act=assault]')?.addEventListener('change', (ev) => setAssault(u, (ev.target as HTMLInputElement).checked));
+  el.querySelector<HTMLInputElement>('[data-act=contact]')?.addEventListener('change', (ev) => setStopOnContact(u, (ev.target as HTMLInputElement).checked));
+  el.querySelectorAll<HTMLElement>('[data-help]').forEach((b) => b.addEventListener('click', () => {
+    const r = b.getBoundingClientRect();
+    openInfo(HELP[b.dataset.help!], r.left, r.bottom + 6);
+  }));
+  el.querySelector<HTMLSelectElement>('[data-act=rf]')?.addEventListener('change', (ev) => setStance(u, { returnFire: (ev.target as HTMLSelectElement).value as Stance['returnFire'] }));
+  const slider = el.querySelector<HTMLInputElement>('[data-act=retreat]');
+  // Update the label while dragging; send only on release (a re-render mid-drag would drop the slider).
+  slider?.addEventListener('input', () => { el.querySelector('.st-val')!.textContent = +slider.value ? `HP ≤ ${slider.value}%` : 'Off'; });
+  slider?.addEventListener('change', () => setStance(u, { retreatAt: +slider.value }));
   const det = el.querySelector('details');
   det?.addEventListener('toggle', () => { historyOpen = det.open; });
 }
@@ -737,6 +796,7 @@ function renderLog() {
         case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}</div>`;
         case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} ${e.assault ? 'assaults' : '→'} ${label(e.targetId)}${e.returnFire ? ' (return fire)' : ''}: ${e.shots} shots, ${e.hits} hits${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage <b>${e.damage}</b></div>`;
         case 'advance': return `<div>${label(e.unitId)}: advanced into the captured hex</div>`;
+        case 'retreat': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: retreated after losses</div>`;
         case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}</div>`;
         case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: destroyed</b></div>`;
       }
@@ -834,9 +894,10 @@ function startReplay(rec: TurnRecord) {
           frame: (t) => { const p = posOf(e.unitId); r.fx = p ? floater(p, 'stop', 'fl-stop', t) : ''; },
         });
         break;
-      case 'advance': {
+      case 'advance':
+      case 'retreat': {
         steps.push({
-          dur: 400, caption: `${label(e.unitId)}: advances into the captured hex`,
+          dur: 400, caption: `${label(e.unitId)}: ${e.type === 'advance' ? 'advances into the captured hex' : 'retreats after losses'}`,
           frame: (t) => r.at.set(e.unitId, lerp(hexCenter(e.from), hexCenter(e.to), ease(t))),
           end: () => { const u = r.units.get(e.unitId); if (u) u.pos = e.to; r.at.delete(e.unitId); },
         });

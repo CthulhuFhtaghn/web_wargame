@@ -417,12 +417,9 @@ function openMenu(k: string, x: number, y: number) {
 }
 const ASSAULT_HELP = `<div class="info"><b>Assault</b>
   <ul>
-    <li>Only against an enemy in an adjacent hex.</li>
-    <li>Melee weapons (claws) join the attack; they never fire otherwise.</li>
-    <li>The defender fires first, with all its weapons. You take those losses, then attack with what is left.</li>
-    <li>Every miss is rerolled once.</li>
-    <li>Across a river without a bridge the defender gets +${RIVER_ASSAULT_PENALTY} resistance.</li>
-    <li>If the hex is cleared of enemies and you can enter it, your unit takes it at the end of the turn.</li>
+    <li>Both sides use their melee weapons.</li>
+    <li>The defender fires first; the attacker takes those losses, then attacks.</li>
+    <li>If the hex is cleared, the attacker moves into it.</li>
   </ul></div>`;
 
 /** A small info popup (reuses the hex menu box). */

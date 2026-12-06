@@ -210,3 +210,13 @@ body:not(.mobile) #forces-block { display: none; }
 .force-row .nm { flex: 1; }
 .force-row.me .nm { font-weight: 600; }
 .force-row button { padding: 4px 12px; }
+
+/* ---------- Lobby (body.lobby): players take forces before the battle ---------- */
+body:not(.lobby) .lobby-only, body.lobby .battle-only, body.lobby #ready, body.lobby #restart, body.lobby #replay-btn { display: none !important; }
+.lobby-intro { margin-bottom: 10px; line-height: 1.4; }
+.lobby-all { width: 100%; margin-bottom: 10px; }
+.lobby-force { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
+.lobby-force.me { border-color: var(--blue); }
+.lobby-force.taken:not(.me) { opacity: .8; }
+.lobby-force .force-row { padding: 2px 0 6px; }
+.lobby-force .force-row .nm { font-weight: 600; }

@@ -6,7 +6,9 @@ import {
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
-import { edgeSegment, hexCenter, hexCorners, mapPixelSize, symbolSvg } from './hexdraw.ts';
+import { hexCenter, hexCorners, mapPixelSize } from './map/hexdraw.ts';
+import { counterSvg as drawCounter, forceTint as tintOf, hitAreasSvg, objectivesSvg, riversSvg, stackSvg, terrainSvg } from './map/render.ts';
+import { MapViewport } from './map/viewport.ts';
 
 // ---------- Client state (never authoritative: the server decides) ----------
 let view: GameView | null = null;
@@ -20,9 +22,6 @@ let selectedHex: string | null = null;
 const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; sheetFollowSelection(); };
 const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; sheetFollowSelection(); };
 let hoverKey: string | null = null;
-let panX = 0, panY = 0, zoom = 1;
-let panMoved = false;
-let centred = false;
 /** The player hid the victory/defeat banner. */
 let resultClosed = false;
 let historyLoaded = false;
@@ -59,7 +58,7 @@ function onServerMessage(m: ServerMessage) {
       break;
     case 'state':
       // A new map (restart with another scenario): fit it to the screen again.
-      if (view && (view.map.width !== m.view.map.width || view.map.height !== m.view.map.height || view.name !== m.view.name)) centred = false;
+      if (view && (view.map.width !== m.view.map.width || view.map.height !== m.view.map.height || view.name !== m.view.name)) vp.refit();
       view = m.view;
       slots = m.slots;
       const newTurns = historyLoaded && m.history.length > history.length;
@@ -89,7 +88,7 @@ addEventListener('resize', () => {
   if (m === isMobile) return;
   isMobile = m;
   document.body.classList.toggle('mobile', m);
-  centred = false;
+  vp.refit();
   render();
 });
 
@@ -189,16 +188,7 @@ function renderMap() {
   const { w, h } = mapPixelSize(view.map.width, view.map.height);
   svg.setAttribute('width', String(w));
   svg.setAttribute('height', String(h));
-  if (!centred) {
-    const r = $('map-wrap').getBoundingClientRect();
-    zoom = Math.min(1, (r.width - 20) / w, (r.height - 40) / h);
-    // On a phone the whole map would be too small to tap: keep hexes large and start at the players' (west) side.
-    if (isMobile) zoom = Math.max(zoom, 0.6);
-    panX = Math.max(10, (r.width - w * zoom) / 2);
-    panY = isMobile ? 34 : Math.max(30, (r.height - h * zoom) / 2);
-    centred = true;
-    applyPan();
-  }
+  vp.fit(w, h, isMobile);
   const visible = new Set(view.visible);
   const sel = selected();
   const selMine = !replay && sel && mine(sel) && canIssue();
@@ -210,21 +200,15 @@ function renderMap() {
     '<marker id="arrow-attack" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ff5a4e"/></marker>' +
     '</defs>';
 
-  // Terrain
-  for (const [k, terrain] of Object.entries(view.map.tiles)) {
-    const hex = parseHexKey(k);
-    html += `<polygon class="hex t-${terrain}" points="${hexCorners(hex)}"/>`;
-    if (terrain === 'forest') html += forestDeco(hex);
-    if (terrain === 'hills') html += hillsDeco(hex);
-  }
-  html += riversSvg();
+  html += terrainSvg(view.map);
+  html += riversSvg(view.map);
   for (const k of Object.keys(view.map.tiles)) {
     const hex = parseHexKey(k);
     if (!visible.has(k)) html += `<polygon class="fog" points="${hexCorners(hex)}"/>`;
     if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
     if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
   }
-  html += objectivesSvg();
+  html += objectivesSvg(view.victory);
 
   // Trails of last turn's movement
   if (!replay) for (const e of lastRecord()?.events ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
@@ -251,22 +235,14 @@ function renderMap() {
   const drawn = replay ? [...replay.units.values()] : view.units;
   const stacks = new Map<string, Unit[]>();
   for (const u of drawn) stacks.set(hexKey(u.pos), [...(stacks.get(hexKey(u.pos)) ?? []), u]);
-  for (const [k, here] of stacks) {
-    const ordered = [...here.filter((u) => u.id !== selectedId), ...here.filter((u) => u.id === selectedId)];
-    ordered.forEach((u, i) => {
-      const off = (i - (ordered.length - 1)) * 8; // top unit at the hex centre, the rest peek out up-left
-      html += counterSvg(u, u.id === selectedId, targets.has(u.id), off, replay?.at.get(u.id), replay?.opacity.get(u.id));
-    });
-    if (here.length > 1) {
-      const { x, y } = hexCenter(parseHexKey(k));
-      html += `<g transform="translate(${x - 24},${y + 10})"><circle class="stack-badge" r="8"/><text class="stack-num" y="3.5">${here.length}</text></g>`;
-    }
+  for (const here of stacks.values()) {
+    html += stackSvg(here, selectedId, (u, off) => counterSvg(u, u.id === selectedId, targets.has(u.id), off, replay?.at.get(u.id), replay?.opacity.get(u.id)));
   }
 
   if (replay) html += replay.fx;
 
   // Invisible hit areas on top for clicks/hover
-  for (const k of Object.keys(view.map.tiles)) html += `<polygon class="hex-hit" data-hex="${k}" points="${hexCorners(parseHexKey(k))}"/>`;
+  html += hitAreasSvg(view.map);
 
   svg.innerHTML = html;
 }
@@ -285,45 +261,16 @@ function polyline(hexes: Hex[], cls: string, marker?: string, shorten = false) {
 }
 
 // ---------- Forces: each player force gets its own tint of the players' counter colour ----------
-const FORCE_TINTS = ['#c9dcf5', '#cdebc6', '#f1e3a6', '#dccff4', '#bfe9e4', '#f4d2b5', '#e9c9e6', '#d9dde3'];
-const forceTint = (slotId: string | null) => {
-  const i = view?.slots.findIndex((s) => s.id === slotId) ?? -1;
-  return FORCE_TINTS[(i < 0 ? 0 : i) % FORCE_TINTS.length];
-};
+const forceTint = (slotId: string | null) => tintOf(view?.slots ?? [], slotId);
 const forceDot = (slotId: string | null) => `<span class="force-dot" style="background:${forceTint(slotId)}"></span>`;
 
 function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0, at?: { x: number; y: number }, opacity = 1) {
-  const t = unitType(u);
-  const c = at ?? hexCenter(u.pos);
-  const x = c.x + (at ? 0 : offset), y = c.y + (at ? 0 : offset);
-  const hpFrac = u.hp / t.hp;
-  const hpColor = hpFrac > 0.6 ? '#5fbf6a' : hpFrac > 0.3 ? '#e3b341' : '#d9534f';
   const order = replay ? undefined : view!.orders[u.id];
-  const cls = ['counter', u.side, isSel ? 'selected' : '', u.side === 'players' && !mine(u) ? 'locked' : ''].join(' ');
-  let s = `<g class="${cls}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" opacity="${opacity.toFixed(2)}">`;
-  if (targetable) s += '<circle class="targetable" r="28"/>';
-  s += `<rect class="body" x="-22" y="-18" width="44" height="34" rx="4"${u.side === 'players' ? ` style="fill:${forceTint(u.owner)}"` : ''}/>`;
-  s += `<g transform="translate(0,-6)">${symbolSvg(t.symbol)}</g>`;
-  s += `<text class="lbl" y="11">${t.short}</text>`;
-  s += `<rect x="-20" y="12.5" width="40" height="3" fill="#3a1d1d"/><rect x="-20" y="12.5" width="${(40 * hpFrac).toFixed(1)}" height="3" fill="${hpColor}"/>`;
-  if (!order && !replay && u.side === view!.side) s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
-  else if (order) s += '<circle class="order-badge" cx="18" cy="-15" r="4"/>';
-  return s + '</g>';
-}
-
-/** Objective hexes: a dashed outline and a flag (gold = hold, blue = protect; grey once failed). */
-function objectivesSvg() {
-  let s = '';
-  for (const o of view!.victory.objectives) {
-    if (o.kind !== 'hold' && o.kind !== 'protect') continue;
-    const cls = `obj obj-${o.kind} obj-${o.status}`;
-    for (const h of o.hexes) {
-      const { x, y } = hexCenter(h);
-      s += `<g class="${cls}" pointer-events="none"><polygon class="obj-outline" points="${hexCorners(h)}"/>` +
-        `<path class="obj-pole" d="M${x + 12},${y - 4} v-22"/><path class="obj-flag" d="M${x + 12},${y - 26} h12 l-4,5 l4,5 h-12 z"/></g>`;
-    }
-  }
-  return s;
+  return drawCounter(u, {
+    tint: u.side === 'players' ? forceTint(u.owner) : undefined,
+    selected: isSel, targetable, locked: u.side === 'players' && !mine(u), offset, at, opacity,
+    badge: !order && !replay && u.side === view!.side ? 'defend' : order ? 'order' : undefined,
+  });
 }
 
 const OBJ_MARK: Record<BattleObjective['status'], string> = { pending: '○', met: '✓', failed: '✗' };
@@ -346,43 +293,12 @@ function renderObjectives() {
   $('objectives').innerHTML = rows.join('') + left;
 }
 
-function riversSvg() {
-  const m = view!.map;
-  let s = '';
-  for (const e of m.rivers) {
-    const [a, b] = e.split('|').map(parseHexKey);
-    const seg = edgeSegment(a, b);
-    if (seg) s += `<line class="river" x1="${seg[0].x.toFixed(1)}" y1="${seg[0].y.toFixed(1)}" x2="${seg[1].x.toFixed(1)}" y2="${seg[1].y.toFixed(1)}"/>`;
-  }
-  for (const e of m.bridges) {
-    const [a, b] = e.split('|').map(parseHexKey);
-    const ca = hexCenter(a), cb = hexCenter(b);
-    const mx = (ca.x + cb.x) / 2, my = (ca.y + cb.y) / 2;
-    const len = Math.hypot(cb.x - ca.x, cb.y - ca.y);
-    const dx = ((cb.x - ca.x) / len) * 15, dy = ((cb.y - ca.y) / len) * 15;
-    s += `<line class="bridge" x1="${(mx - dx).toFixed(1)}" y1="${(my - dy).toFixed(1)}" x2="${(mx + dx).toFixed(1)}" y2="${(my + dy).toFixed(1)}"/>`;
-    s += `<line class="bridge-deck" x1="${(mx - dx).toFixed(1)}" y1="${(my - dy).toFixed(1)}" x2="${(mx + dx).toFixed(1)}" y2="${(my + dy).toFixed(1)}"/>`;
-  }
-  return s;
-}
-
-function forestDeco(h: Hex) {
-  const { x, y } = hexCenter(h);
-  return [[-10, -4], [8, -8], [0, 8], [12, 8], [-12, 10]]
-    .map(([dx, dy]) => `<path d="M${x + dx},${y + dy - 7} l5,9 h-10 z" fill="#27401f" opacity=".8" pointer-events="none"/>`)
-    .join('');
-}
-function hillsDeco(h: Hex) {
-  const { x, y } = hexCenter(h);
-  return `<path d="M${x - 16},${y + 8} q8,-14 16,0 q8,-12 16,0" fill="none" stroke="#5d5136" stroke-width="2" pointer-events="none"/>`;
-}
-
 // ---------- Map input ----------
 // Left click: give the selected unit an order if this hex allows one; otherwise select what is there
 // (cycling through a stack), or drop the selection on an empty hex. Right button drags the map.
 svg.addEventListener('click', (e) => {
   const k = (e.target as Element).getAttribute('data-hex');
-  if (!view || !k || panMoved || replay) return;
+  if (!view || !k || vp.moved || replay) return;
   const here = unitsAt(k);
   const sel = selected();
 
@@ -417,35 +333,12 @@ svg.addEventListener('click', (e) => {
   render();
 });
 
-// ---------- Pan (right mouse drag) and zoom (wheel) ----------
+// ---------- Pan and zoom (map/viewport.ts): right drag / one finger pans, wheel / pinch zooms ----------
 const wrap = $('map-wrap');
-function applyPan() {
-  svg.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
-}
-let drag: { x: number; y: number; px: number; py: number; hex: string | null } | null = null;
-wrap.addEventListener('contextmenu', (e) => e.preventDefault());
-wrap.addEventListener('mousedown', (e) => {
-  if (e.button !== 2) return;
-  e.preventDefault();
-  closeMenu();
-  drag = { x: e.clientX, y: e.clientY, px: panX, py: panY, hex: (e.target as Element).getAttribute('data-hex') };
-  panMoved = false;
-});
-window.addEventListener('mousemove', (e) => {
-  if (!drag) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-  if (Math.hypot(dx, dy) > 3) { panMoved = true; wrap.classList.add('panning'); }
-  panX = drag.px + dx;
-  panY = drag.py + dy;
-  applyPan();
-});
-window.addEventListener('mouseup', (e) => {
-  if (e.button !== 2 || !drag) return;
-  // A right click without dragging opens the hex menu.
-  if (!panMoved && drag.hex) openMenu(drag.hex, e.clientX, e.clientY);
-  drag = null;
-  wrap.classList.remove('panning');
-  setTimeout(() => (panMoved = false));
+const vp = new MapViewport(wrap, svg, {
+  onContext: (hex, x, y) => openMenu(hex, x, y),
+  onGestureStart: () => closeMenu(),
+  contextBlocked: () => !!replay,
 });
 
 // ---------- Right-click menu: everything in a hex ----------
@@ -536,97 +429,6 @@ menu.addEventListener('click', (e) => {
 menu.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('mousedown', (e) => { if (e.button === 0) closeMenuIfOutside(e.target as Node); });
 function closeMenuIfOutside(n: Node) { if (!menu.contains(n)) closeMenu(); }
-wrap.addEventListener('wheel', (e) => {
-  e.preventDefault();
-  const r = wrap.getBoundingClientRect();
-  const mx = e.clientX - r.left, my = e.clientY - r.top;
-  const wx = (mx - panX) / zoom, wy = (my - panY) / zoom;
-  zoom = Math.min(2.5, Math.max(0.4, zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
-  panX = mx - wx * zoom;
-  panY = my - wy * zoom;
-  applyPan();
-}, { passive: false });
-
-// ---------- Touch: one finger drags the map, two fingers pinch-zoom, a long press opens the hex menu ----------
-// A tap stays a normal click (the browser sends it), so orders and selection work as with a mouse.
-{
-  let t1: { x: number; y: number; px: number; py: number; hex: string | null; timer: number } | null = null;
-  let pinch: { d: number; zoom: number; wx: number; wy: number } | null = null;
-  let longPressed = false;
-  const pt = (t: Touch) => { const r = wrap.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
-  // Touch events keep going to the element the finger first touched, even if the map is redrawn and that
-  // hex is no longer in the page. So move/end handlers are attached to that element itself, not to the map box
-  // (otherwise dragging that starts on a hex can stop working; only the empty background would pan).
-  const bound = new Set<EventTarget>();
-  const bind = (t: EventTarget) => {
-    if (bound.has(t)) return;
-    bound.add(t);
-    t.addEventListener('touchmove', move as EventListener, { passive: false });
-    t.addEventListener('touchend', end as EventListener, { passive: false });
-    t.addEventListener('touchcancel', end as EventListener, { passive: false });
-  };
-  const unbindAll = () => {
-    for (const t of bound) {
-      t.removeEventListener('touchmove', move as EventListener);
-      t.removeEventListener('touchend', end as EventListener);
-      t.removeEventListener('touchcancel', end as EventListener);
-    }
-    bound.clear();
-  };
-  wrap.addEventListener('touchstart', (e) => {
-    bind(e.target!);
-    closeMenuIfOutside(e.target as Node);
-    if (e.touches.length === 1) {
-      const t = e.touches[0];
-      longPressed = false;
-      panMoved = false;
-      const hex = (e.target as Element).getAttribute('data-hex');
-      t1 = {
-        x: t.clientX, y: t.clientY, px: panX, py: panY, hex,
-        timer: window.setTimeout(() => {
-          if (!t1 || panMoved || !t1.hex || replay) return;
-          longPressed = true;
-          navigator.vibrate?.(15);
-          openMenu(t1.hex, t1.x, t1.y);
-        }, 500),
-      };
-    } else if (e.touches.length === 2) {
-      if (t1) clearTimeout(t1.timer);
-      t1 = null;
-      panMoved = true;
-      const a = pt(e.touches[0]), b = pt(e.touches[1]);
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom, wx: (mx - panX) / zoom, wy: (my - panY) / zoom };
-    }
-  }, { passive: true });
-  const move = (e: TouchEvent) => {
-    e.preventDefault();
-    if (pinch && e.touches.length >= 2) {
-      const a = pt(e.touches[0]), b = pt(e.touches[1]);
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      zoom = Math.min(2.5, Math.max(0.3, pinch.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)));
-      panX = mx - pinch.wx * zoom;
-      panY = my - pinch.wy * zoom;
-      applyPan();
-    } else if (t1 && e.touches.length === 1) {
-      const t = e.touches[0];
-      const dx = t.clientX - t1.x, dy = t.clientY - t1.y;
-      if (!panMoved && Math.hypot(dx, dy) > 8) { panMoved = true; clearTimeout(t1.timer); }
-      if (panMoved) { panX = t1.px + dx; panY = t1.py + dy; applyPan(); }
-    }
-  };
-  const end = (e: TouchEvent) => {
-    if (t1) clearTimeout(t1.timer);
-    if (e.touches.length === 0) {
-      unbindAll();
-      t1 = null;
-      pinch = null;
-      // A drag, pinch or long press must not turn into a click on the map.
-      if (panMoved || longPressed) { e.preventDefault(); setTimeout(() => (panMoved = false), 50); }
-    }
-  };
-}
-
 svg.addEventListener('mousemove', (e) => {
   const k = (e.target as Element).getAttribute('data-hex');
   if (k === hoverKey) return;

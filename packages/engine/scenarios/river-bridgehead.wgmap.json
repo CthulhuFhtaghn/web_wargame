@@ -1,0 +1,87 @@
+{
+  "format": "wargame-scenario",
+  "version": 1,
+  "name": "River Bridgehead",
+  "description": "Hold the west bank of the river and destroy the monsters coming from the east. Two bridges cross the river.",
+  "map": {
+    "width": 16,
+    "height": 12,
+    "terrain": [
+      "..f.........hh..",
+      ".ff..........h..",
+      ".f...........ff.",
+      "...hh........f..",
+      "...h............",
+      "............fff.",
+      "..ff.....h...ff.",
+      "..f...........h.",
+      "............hhh.",
+      ".ff.............",
+      ".fff.........ff.",
+      ".....hh.......f."
+    ],
+    "rivers": [
+      [7, 0, "E"],
+      [8, 0, "SW"],
+      [7, 1, "E"],
+      [7, 1, "SE"],
+      [7, 2, "E"],
+      [8, 2, "SE"],
+      [8, 2, "SW"],
+      [9, 2, "SW"],
+      [8, 3, "E"],
+      [8, 3, "SE"],
+      [8, 4, "E"],
+      [9, 4, "SW"],
+      [8, 5, "E"],
+      [8, 5, "SE"],
+      [8, 6, "E"],
+      [8, 6, "SE"],
+      [7, 7, "E"],
+      [7, 7, "SE"],
+      [7, 8, "E"],
+      [8, 8, "SW"],
+      [7, 9, "E"],
+      [7, 9, "SE"],
+      [7, 10, "E"],
+      [8, 10, "SW"],
+      [7, 11, "E"]
+    ],
+    "bridges": [
+      [8, 3, "E"],
+      [7, 9, "E"]
+    ]
+  },
+  "forces": [
+    {
+      "id": "alpha",
+      "name": "Commander 1",
+      "units": [
+        { "type": "infantry", "at": [2, 2] },
+        { "type": "infantry", "at": [2, 9] },
+        { "type": "antiTank", "at": [3, 6] },
+        { "type": "artillery", "at": [0, 5] },
+        { "type": "mortars", "at": [1, 3] }
+      ]
+    },
+    {
+      "id": "bravo",
+      "name": "Commander 2",
+      "units": [
+        { "type": "motorized", "at": [3, 4] },
+        { "type": "lightTanks", "at": [4, 8] },
+        { "type": "mediumTanks", "at": [4, 6] },
+        { "type": "recon", "at": [5, 3] }
+      ]
+    }
+  ],
+  "monsters": [
+    { "type": "crawlers", "at": [12, 2] },
+    { "type": "crawlers", "at": [13, 5] },
+    { "type": "crawlers", "at": [12, 9] },
+    { "type": "carapaceCrawlers", "at": [13, 3] },
+    { "type": "carapaceCrawlers", "at": [13, 7] },
+    { "type": "hermitTank", "at": [14, 6] },
+    { "type": "crawlers", "at": [3, 2] }
+  ]
+}

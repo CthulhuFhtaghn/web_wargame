@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDemoBattle, expectedDamage, hexDistance, hexKey, planMonsterOrders, reachableHexes, resolveTurn,
-  validateOrder, viewFor, pathTo, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
+  validateOrder, viewFor, pathTo, edgeKey, stepCost, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
   type GameState, type Unit,
 } from '../src/index.ts';
 
@@ -13,6 +13,8 @@ const unit = (id: string, type: string, side: Unit['side'], q: number, r: number
 const openBattle = (units: Unit[]): GameState => {
   const s = createDemoBattle(42);
   for (const k of Object.keys(s.map.tiles)) s.map.tiles[k] = 'plain';
+  s.map.rivers = [];
+  s.map.bridges = [];
   s.units = units.map((u) => ({ ...u, hp: u.hp === 99 ? ({ infantry: 10, crawlers: 12, hermitTank: 12, antiTank: 6, artillery: 6, recon: 6, mediumTanks: 8 } as Record<string, number>)[u.type] : u.hp }));
   return s;
 };
@@ -33,11 +35,11 @@ describe('combat math matches the design doc', () => {
     expect(damagePerHit(WEAPONS.atGuns, unit('m', 'hermitTank', 'monsters', 0, 0))).toBe(3);
   });
 
-  it('balance table: Infantry -> Crawlers in the open ≈ 7.4, AT -> Hermit Tank ≈ 5.3', () => {
+  it('balance table: Infantry -> Crawlers in the open ≈ 6.8, AT -> Hermit Tank ≈ 5.3', () => {
     const s = openBattle([]);
     const inf = unit('a', 'infantry', 'players', 0, 0, 10);
     const crawlers = unit('m', 'crawlers', 'monsters', 1, 0, 12);
-    expect(expectedDamage(inf, crawlers, s.map, false)).toBeCloseTo(7.4, 1);
+    expect(expectedDamage(inf, crawlers, s.map, false)).toBeCloseTo(6.8, 1);
     const at = unit('b', 'antiTank', 'players', 0, 0, 6);
     const hermit = unit('h', 'hermitTank', 'monsters', 1, 0, 12);
     expect(expectedDamage(at, hermit, s.map, false)).toBeCloseTo(5.3, 1);
@@ -92,6 +94,93 @@ describe('movement', () => {
   });
 });
 
+describe('rivers', () => {
+  const river = (s: GameState) => { s.map.rivers = [edgeKey({ q: 3, r: 5 }, { q: 4, r: 5 })]; };
+
+  it('crossing costs +1 MP; vehicles cannot cross without a bridge', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 3, 5), unit('t', 'mediumTanks', 'players', 3, 6)]);
+    river(s);
+    expect(reachableHexes(s.map, s.units, s.units[0]).cost.get('4,5')).toBe(2);
+    s.units[1].pos = { q: 3, r: 5 };
+    s.units[0].pos = { q: 0, r: 0 };
+    expect(reachableHexes(s.map, s.units, s.units[1]).cost.get('4,5')).not.toBe(1);
+    expect(stepCost(s.map, s.units[1], { q: 3, r: 5 }, { q: 4, r: 5 })).toBe(Infinity);
+    s.map.bridges = [...s.map.rivers];
+    expect(stepCost(s.map, s.units[1], { q: 3, r: 5 }, { q: 4, r: 5 })).toBe(1);
+  });
+
+  it('only an assault across a river is penalised, less over a bridge', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 3, 5), unit('m', 'crawlers', 'monsters', 4, 5, 12)]);
+    const fire = expectedDamage(s.units[0], s.units[1], s.map, false);
+    const assault = expectedDamage(s.units[0], s.units[1], s.map, false, true);
+    river(s);
+    expect(expectedDamage(s.units[0], s.units[1], s.map, false)).toBeCloseTo(fire);
+    expect(expectedDamage(s.units[0], s.units[1], s.map, false, true)).toBeLessThan(assault);
+    const unbridged = expectedDamage(s.units[0], s.units[1], s.map, false, true);
+    s.map.bridges = [...s.map.rivers];
+    // A bridge softens the penalty but does not remove it.
+    const bridged = expectedDamage(s.units[0], s.units[1], s.map, false, true);
+    expect(bridged).toBeGreaterThan(unbridged);
+    expect(bridged).toBeLessThan(assault);
+  });
+
+  it("artillery and AT can't assault", () => {
+    const s = openBattle([unit('a', 'antiTank', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
+    const all = new Set(Object.keys(s.map.tiles));
+    expect(validateOrder(s.map, s.units, all, s.units[0], { kind: 'attack', targetId: 'm', assault: true }).ok).toBe(false);
+    expect(validateOrder(s.map, s.units, all, s.units[0], { kind: 'attack', targetId: 'm' }).ok).toBe(true);
+  });
+
+  it('a tank crosses the demo map bridges', () => {
+    const s = createDemoBattle(1);
+    const tank = { ...s.units.find((u) => u.type === 'mediumTanks')! };
+    for (const e of s.map.bridges) {
+      const [a, b] = e.split('|').map((k) => { const [q, r] = k.split(',').map(Number); return { q, r }; });
+      tank.pos = a;
+      expect(reachableHexes(s.map, [tank], tank).cost.has(hexKey(b))).toBe(true);
+    }
+  });
+
+  it('the demo map has a river with two bridges', () => {
+    const s = createDemoBattle(1);
+    expect(s.map.rivers.length).toBeGreaterThan(10);
+    expect(s.map.bridges).toHaveLength(2);
+  });
+});
+
+describe('movement timeline', () => {
+  it('a faster unit wins a contested hex against a slower enemy', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 4, 5)]);
+    s.orders = { r: { kind: 'move', path: [{ q: 3, r: 5 }] }, m: { kind: 'move', path: [{ q: 3, r: 5 }] } };
+    const { state, events } = resolveTurn(s);
+    expect(hexKey(state.units.find((u) => u.id === 'r')!.pos)).toBe('3,5');
+    expect(hexKey(state.units.find((u) => u.id === 'm')!.pos)).toBe('4,5');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'moveBlocked', unitId: 'm', reason: 'occupied' }));
+  });
+
+  it('equal speed: one random winner', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 4, 5, 10)]);
+      s.rngState = seed;
+      s.orders = { a: { kind: 'move', path: [{ q: 3, r: 5 }] }, m: { kind: 'move', path: [{ q: 3, r: 5 }] } };
+      const { state } = resolveTurn(s);
+      expect(state.units.filter((u) => hexKey(u.pos) === '3,5')).toHaveLength(1);
+    }
+  });
+
+  it('a blocked path is followed as far as possible', () => {
+    // Recon drives 4 hexes east; a fast-arriving crawler steps onto its 4th hex first.
+    const s = openBattle([unit('r', 'recon', 'players', 0, 5), unit('m', 'crawlers', 'monsters', 5, 5)]);
+    s.orders = {
+      r: { kind: 'move', path: [{ q: 1, r: 5 }, { q: 2, r: 5 }, { q: 3, r: 5 }, { q: 4, r: 5 }] },
+      m: { kind: 'move', path: [{ q: 4, r: 5 }] },
+    };
+    const { state, events } = resolveTurn(s);
+    expect(hexKey(state.units.find((u) => u.id === 'r')!.pos)).toBe('3,5');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'move', unitId: 'r', path: [{ q: 1, r: 5 }, { q: 2, r: 5 }, { q: 3, r: 5 }] }));
+  });
+});
+
 describe('turn resolution', () => {
   it('is deterministic for the same seed', () => {
     const s = createDemoBattle(7);
@@ -108,11 +197,68 @@ describe('turn resolution', () => {
   });
 
   it('attack deals damage and the target fires back', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 10)]);
+    s.orders = { a: { kind: 'attack', targetId: 'm' } };
+    const { events } = resolveTurn(s);
+    expect(events.filter((e) => e.type === 'attack')).toHaveLength(2);
+  });
+
+  it('melee weapons fire only in an assault, so Crawlers cannot return ordinary fire', () => {
     const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
     s.orders = { a: { kind: 'attack', targetId: 'm' } };
     const { state, events } = resolveTurn(s);
-    expect(events.filter((e) => e.type === 'attack')).toHaveLength(2);
+    expect(events.filter((e) => e.type === 'attack')).toHaveLength(1);
     expect(state.units.find((u) => u.id === 'm')!.hp).toBeLessThan(12);
+  });
+
+  it('Crawlers must assault; assault needs an adjacent target', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5), unit('x', 'mediumTanks', 'players', 6, 5)]);
+    const all = new Set(Object.keys(s.map.tiles));
+    const v = validateOrder(s.map, s.units, all, s.units[1], { kind: 'attack', targetId: 'a' });
+    expect(v.ok && v.order).toEqual({ kind: 'attack', targetId: 'a', assault: true });
+    const far = validateOrder(s.map, s.units, all, s.units[2], { kind: 'attack', targetId: 'm', assault: true });
+    expect(far.ok).toBe(false);
+  });
+
+  it('assault rerolls misses: expected damage is higher than plain fire', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
+    expect(expectedDamage(s.units[0], s.units[1], s.map, false, true)).toBeGreaterThan(expectedDamage(s.units[0], s.units[1], s.map, false));
+  });
+
+  it('in an assault the defender fires first, then the assaulter attacks and advances into the cleared hex', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 1)]);
+    s.orders = { a: { kind: 'attack', targetId: 'm', assault: true } };
+    const { state, events } = resolveTurn(s);
+    const attacks = events.filter((e) => e.type === 'attack');
+    expect(attacks[0]).toMatchObject({ attackerId: 'm', returnFire: true });
+    expect(attacks[1]).toMatchObject({ attackerId: 'a', assault: true });
+    const a = state.units.find((u) => u.id === 'a')!;
+    if (state.units.every((u) => u.id !== 'm')) {
+      expect(events.some((e) => e.type === 'advance')).toBe(true);
+      expect(a.pos).toEqual({ q: 3, r: 5 });
+    }
+  });
+
+  it('an assaulter shoots with what is left after return fire', () => {
+    // Infantry at 1 HP vs Carapace Crawlers: if return fire kills it, it does not shoot at all.
+    let sawZero = false;
+    for (let seed = 1; seed < 40 && !sawZero; seed++) {
+      const s = openBattle([unit('a', 'infantry', 'players', 2, 5, 1), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 10)]);
+      s.rngState = seed * 7919;
+      s.orders = { a: { kind: 'attack', targetId: 'm', assault: true } };
+      const { events } = resolveTurn(s);
+      const [ret, att] = events.filter((e) => e.type === 'attack');
+      if (ret.type === 'attack' && ret.damage >= 1 && att.type === 'attack') { expect(att.shots).toBe(0); sawZero = true; }
+    }
+    expect(sawZero).toBe(true);
+  });
+
+  it('an assaulter does not advance when enemies remain in the hex', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 10), unit('n', 'carapaceCrawlers', 'monsters', 3, 5, 10)]);
+    s.orders = { a: { kind: 'attack', targetId: 'm', assault: true } };
+    const { state, events } = resolveTurn(s);
+    expect(events.some((e) => e.type === 'advance')).toBe(false);
+    expect(state.units.find((u) => u.id === 'a')?.pos ?? { q: 2, r: 5 }).toEqual({ q: 2, r: 5 });
   });
 
   it('artillery fires at range and gets no return fire', () => {
@@ -148,7 +294,7 @@ describe('monster AI', () => {
   it('moves toward players and attacks when in range', () => {
     const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 9, 5), unit('n', 'crawlers', 'monsters', 3, 5)]);
     const orders = planMonsterOrders(s);
-    expect(orders.n).toEqual({ kind: 'attack', targetId: 'a' });
+    expect(orders.n).toEqual({ kind: 'attack', targetId: 'a', assault: true });
     expect(orders.m.kind).toBe('move');
   });
 });

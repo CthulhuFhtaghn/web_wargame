@@ -1,26 +1,29 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Варгейм — бой</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Wargame: battle</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <header id="topbar">
-      <div class="title">Плацдарм у реки <span id="turn"></span></div>
+      <div class="title"><span class="long-title">River Bridgehead</span> <span id="turn"></span></div>
       <div id="slots"></div>
       <div class="spacer"></div>
-      <span id="conn" class="conn">соединение…</span>
-      <button id="restart" class="ghost" title="Начать бой заново">Новый бой</button>
-      <button id="ready" class="primary">Завершить приказы</button>
+      <span id="conn" class="conn">connecting…</span>
+      <button id="replay-btn" class="ghost" hidden title="Watch last turn again. Orders you already gave are kept.">⟲ <span class="long">Replay last turn</span></button>
+      <button id="restart" class="ghost" title="Restart the battle">New battle</button>
+      <button id="ready" class="primary">End orders</button>
     </header>
     <main>
-      <section id="map-wrap"><svg id="map"></svg><div id="toast"></div><div id="hint"></div></section>
+      <section id="map-wrap"><svg id="map"></svg><div id="toast"></div><div id="hint"></div>
+        <div id="replay-bar" hidden><span id="replay-caption"></span><button id="replay-skip">Skip</button></div></section>
       <aside id="side">
-        <div id="unit-panel" class="panel"></div>
-        <div class="panel"><h3>Ваши батальоны</h3><div id="unit-list"></div></div>
-        <div class="panel"><h3>Журнал прошлого хода</h3><div id="log"></div></div>
+        <nav id="sheet-tabs"><button data-tab="unit">Selected</button><button data-tab="list">Battalions</button><button data-tab="log">Log</button></nav>
+        <div id="unit-panel" class="panel" data-tab="unit"></div>
+        <div class="panel" data-tab="list"><h3>Your battalions</h3><div id="unit-list"></div></div>
+        <div class="panel" data-tab="log"><h3 class="log-h">Last turn log</h3><div id="log"></div></div>
       </aside>
     </main>
     <div id="overlay" hidden></div>

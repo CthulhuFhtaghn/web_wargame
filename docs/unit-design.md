@@ -24,8 +24,17 @@ resistance = defence + terrain\ cover + defend\ order + range\ penalty
 
 Terrain cover: forest +30, hills +20, open 0.
 
+**Rivers.** Rivers run along hex edges, not through hexes. Crossing a river edge costs +1 MP; vehicles (Can't Cross Rivers) may cross only by a bridge. A bridge removes the extra MP and lowers the assault penalty. Major (impassable) rivers are not in the game yet.
+
 - Defend order: +15 while the unit holds a defend order.
 - Range penalty: +10 per hex beyond the first, the same for every weapon.
+- River penalty: +20 when the target is **assaulted** across a river edge without a bridge, +10 when assaulted over a bridge. Ordinary fire is never affected.
+
+**Assault.** An attack on an adjacent target can be declared as an assault (an extra option of the attack order). Units with melee weapons (Crawlers, Hermit Tank) always assault.
+- Melee weapons (marked *Melee*) are used only in an assault, never for ordinary fire or ordinary return fire.
+- The defender fires first, with all its weapons that reach (melee included), against every assault on it. The assaulter suffers that damage, and only then attacks with what is left (weapon counts shrink with the lost HP).
+- The assaulter rerolls each miss once: P_hit(assault) = 1 − (1 − P_hit)².
+- At the end of the turn a surviving assaulter takes the target hex if no enemy is left there and it can step in (free stack slot; vehicles cannot step over an unbridged river). Zone of control does not stop this advance.
 
 **Armor save.** Armor works like a tabletop armor save: it gives the target a chance to ignore a hit, and penetration lowers that chance. After a hit, roll d100; if the roll is at or below the save, the hit is ignored.
 
@@ -49,13 +58,13 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 
 | Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | Special abilities |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Infantry Battalion | 10 | 3 | Foot | Soft | 20 | 1 | 2 | Rifles ×8; Machine guns ×2; Mortars ×1 | — |
-| Motorized Infantry | 9 | 5 | Wheeled | Soft | 15 | 1 | 2 | Rifles ×6; Machine guns ×3 | — |
-| Light Tanks | 8 | 6 | Tracked | Armored 40 | 15 | 8 | 3 | Light guns ×3; Coaxial MGs ×3 | Breakthrough |
-| Medium Tanks | 8 | 5 | Tracked | Armored 60 | 10 | 8 | 2 | Main guns ×2; Coaxial MGs ×3 | Breakthrough |
-| Recon Battalion | 6 | 7 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage |
-| Anti-Tank Battalion | 6 | 3 | Foot | Soft | 15 | 1 | 2 | AT guns ×3 | — |
-| Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire |
+| Infantry Battalion | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2 | — |
+| Motorized Infantry | 9 | 3 | Wheeled | Soft | 15 | 1 | 1 | Rifles ×6; Machine guns ×3 | Can't Cross Rivers |
+| Light Tanks | 8 | 4 | Tracked | Armored 40 | 15 | 8 | 2 | Light guns ×3; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
+| Medium Tanks | 8 | 3 | Tracked | Armored 60 | 10 | 8 | 1 | Main guns ×2; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
+| Recon Battalion | 6 | 5 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage; Can't Cross Rivers |
+| Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | Can't Use Assault |
+| Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire; Can't Cross Rivers; Can't Use Assault |
 
 ### Player weapon profiles
 
@@ -63,14 +72,13 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | --- | --- | --- | --- | --- | --- |
 | Rifles | 30 | 0 | 1 | 1 | Infantry, Motorized Infantry |
 | Carbines | 25 | 0 | 1 | 1 | Recon |
-| Machine guns | 40 | 10 | 1 | 2 | Infantry, Motorized Infantry |
-| Armored-car MGs | 35 | 10 | 1 | 2 | Recon |
+| Machine guns | 40 | 10 | 1 | 1 | Infantry, Motorized Infantry |
+| Armored-car MGs | 35 | 10 | 1 | 1 | Recon |
 | Coaxial MGs | 35 | 10 | 1 | 1 | Light Tanks, Medium Tanks |
-| Mortars | 25 | 10 | 2 | 3 | Infantry |
-| Light guns | 40 | 25 | 1 | 2 | Light Tanks |
+| Light guns | 40 | 25 | 1 | 1 | Light Tanks |
 | Main guns | 45 | 40 | 2 | 2 | Medium Tanks |
 | AT guns | 45 | 55 | 3 | 2 | Anti-Tank |
-| Howitzers | 35 | 30 | 2 | 2–6 | Field Artillery |
+| Howitzers | 35 | 30 | 2 | 2–8 | Field Artillery |
 
 ## Monster units
 
@@ -78,15 +86,15 @@ Monsters have few types and mostly short-range attacks, so the AI only needs to 
 
 | Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | AI role |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Crawlers | 12 | 4 | Foot | Soft | 15 | 1 | 2 | Claws ×8 | Mass, rush the nearest target |
-| Carapace Crawlers | 10 | 3 | Foot | Armored 85 | 15 | 2 | 2 | Mandibles ×6 | Lead crawler waves, soak fire |
-| Hermit Tank | 12 | 2 | Tracked | Armored 90 | 5 | 12 | 3 | Claws ×4; Heavy cannon ×1 | Slow breaker, hit the strongest position |
+| Crawlers | 12 | 3 | Foot | Soft | 15 | 1 | 1 | Claws ×8 | Mass, rush the nearest target |
+| Carapace Crawlers | 10 | 2 | Foot | Armored 85 | 15 | 2 | 1 | Mandibles ×6 | Lead crawler waves, soak fire |
+| Hermit Tank | 12 | 2 | Tracked | Armored 90 | 5 | 12 | 2 | Claws ×4; Heavy cannon ×1 | Slow breaker, hit the strongest position |
 
 ### Monster weapon profiles
 
 | Weapon | Accuracy | Penetration | Damage | Range (hexes) | Used by |
 | --- | --- | --- | --- | --- | --- |
-| Claws | 25 | 0 | 1 | 1 | Crawlers, Hermit Tank |
+| Claws (Melee) | 25 | 0 | 1 | 1 | Crawlers, Hermit Tank |
 | Mandibles | 35 | 20 | 1 | 1 | Carapace Crawlers |
 | Heavy cannon | 60 | 70 | 4 | 1 | Hermit Tank |
 
@@ -103,6 +111,8 @@ Only player units have special abilities. Passive abilities are always on; toggl
 | Indirect Fire | Field Artillery | Passive | Fires at any visible hex within weapon range; no line of sight needed. |
 | Deploy | Field Artillery | Passive | Cannot fire in a turn it has moved. |
 | No Return Fire | Field Artillery | Passive | A unit attacked by Field Artillery cannot fire back at it, and Field Artillery never fires back when it is attacked. |
+| Can't Cross Rivers | Motorized Infantry, Light Tanks, Medium Tanks, Recon Battalion, Field Artillery | Passive | Vehicles cross a river only by a bridge. |
+| Can't Use Assault | Anti-Tank Battalion, Field Artillery | Passive | The unit attacks only by fire, never by assault. |
 
 ## Balance notes
 
@@ -110,7 +120,7 @@ These are first-pass numbers; expected damage per turn below is the main thing t
 
 | Attacker → target | Expected damage per turn | Target HP |
 | --- | --- | --- |
-| Infantry → Crawlers, open | 7.4 | 12 |
+| Infantry → Crawlers, open | 6.8 | 12 |
 | Crawlers → Infantry, forest | 2.7 | 10 |
 | Infantry → Carapace Crawlers, open | 1.5 | 10 |
 | Anti-Tank → Crawlers, open | 2.3 | 12 |

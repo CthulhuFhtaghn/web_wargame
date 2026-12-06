@@ -4,7 +4,7 @@
 export type Side = 'players' | 'monsters';
 export type MoveType = 'foot' | 'wheeled' | 'tracked';
 export type Terrain = 'plain' | 'forest' | 'hills' | 'water';
-export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire';
+export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire' | 'cantCrossRivers' | 'cantAssault';
 
 export interface WeaponProfile {
   id: string;
@@ -14,12 +14,13 @@ export interface WeaponProfile {
   damage: number;
   minRange: number;
   maxRange: number;
+  /** Melee weapons are used only in an assault (and when returning fire against one). */
+  melee?: boolean;
 }
 
 export interface UnitType {
   id: string;
   name: string;
-  nameRu: string;
   /** Short label for the counter on the map. */
   short: string;
   /** Counter symbol family, used by the client to draw a NATO-like icon. */
@@ -36,8 +37,8 @@ export interface UnitType {
   abilities: Ability[];
 }
 
-const w = (id: string, name: string, accuracy: number, penetration: number, damage: number, maxRange: number, minRange = 1): WeaponProfile => ({
-  id, name, accuracy, penetration, damage, minRange, maxRange,
+const w = (id: string, name: string, accuracy: number, penetration: number, damage: number, maxRange: number, minRange = 1, melee = false): WeaponProfile => ({
+  id, name, accuracy, penetration, damage, minRange, maxRange, ...(melee ? { melee } : {}),
 });
 
 export const WEAPONS: Record<string, WeaponProfile> = Object.fromEntries(
@@ -45,16 +46,15 @@ export const WEAPONS: Record<string, WeaponProfile> = Object.fromEntries(
     // Player weapons
     w('rifles', 'Rifles', 30, 0, 1, 1),
     w('carbines', 'Carbines', 25, 0, 1, 1),
-    w('mg', 'Machine guns', 40, 10, 1, 2),
-    w('acMg', 'Armored-car MGs', 35, 10, 1, 2),
+    w('mg', 'Machine guns', 40, 10, 1, 1),
+    w('acMg', 'Armored-car MGs', 35, 10, 1, 1),
     w('coaxMg', 'Coaxial MGs', 35, 10, 1, 1),
-    w('mortars', 'Mortars', 25, 10, 2, 3),
-    w('lightGuns', 'Light guns', 40, 25, 1, 2),
+    w('lightGuns', 'Light guns', 40, 25, 1, 1),
     w('mainGuns', 'Main guns', 45, 40, 2, 2),
     w('atGuns', 'AT guns', 45, 55, 3, 2),
-    w('howitzers', 'Howitzers', 35, 30, 2, 6, 2),
+    w('howitzers', 'Howitzers', 35, 30, 2, 8, 2),
     // Monster weapons
-    w('claws', 'Claws', 25, 0, 1, 1),
+    w('claws', 'Claws', 25, 0, 1, 1, 1, true),
     w('mandibles', 'Mandibles', 35, 20, 1, 1),
     w('heavyCannon', 'Heavy cannon', 60, 70, 4, 1),
   ].map((x) => [x.id, x]),
@@ -64,35 +64,35 @@ const u = (t: UnitType): UnitType => t;
 
 export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
   [
-    u({ id: 'infantry', name: 'Infantry Battalion', nameRu: 'Пехотный батальон', short: 'ПЕХ', symbol: 'infantry', side: 'players',
-      hp: 10, mp: 3, moveType: 'foot', armor: 0, defence: 20, damageCap: 1, vision: 2,
-      weapons: [{ weapon: 'rifles', count: 8 }, { weapon: 'mg', count: 2 }, { weapon: 'mortars', count: 1 }], abilities: [] }),
-    u({ id: 'motorized', name: 'Motorized Infantry', nameRu: 'Мотопехота', short: 'МОТ', symbol: 'motorized', side: 'players',
-      hp: 9, mp: 5, moveType: 'wheeled', armor: 0, defence: 15, damageCap: 1, vision: 2,
-      weapons: [{ weapon: 'rifles', count: 6 }, { weapon: 'mg', count: 3 }], abilities: [] }),
-    u({ id: 'lightTanks', name: 'Light Tanks', nameRu: 'Лёгкие танки', short: 'ЛТ', symbol: 'armor', side: 'players',
-      hp: 8, mp: 6, moveType: 'tracked', armor: 40, defence: 15, damageCap: 8, vision: 3,
-      weapons: [{ weapon: 'lightGuns', count: 3 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough'] }),
-    u({ id: 'mediumTanks', name: 'Medium Tanks', nameRu: 'Средние танки', short: 'СТ', symbol: 'armor', side: 'players',
-      hp: 8, mp: 5, moveType: 'tracked', armor: 60, defence: 10, damageCap: 8, vision: 2,
-      weapons: [{ weapon: 'mainGuns', count: 2 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough'] }),
-    u({ id: 'recon', name: 'Recon Battalion', nameRu: 'Разведбатальон', short: 'РАЗ', symbol: 'recon', side: 'players',
-      hp: 6, mp: 7, moveType: 'wheeled', armor: 0, defence: 25, damageCap: 1, vision: 5,
-      weapons: [{ weapon: 'carbines', count: 4 }, { weapon: 'acMg', count: 2 }], abilities: ['disengage'] }),
-    u({ id: 'antiTank', name: 'Anti-Tank Battalion', nameRu: 'ПТ батальон', short: 'ПТ', symbol: 'antitank', side: 'players',
-      hp: 6, mp: 3, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 2,
-      weapons: [{ weapon: 'atGuns', count: 3 }], abilities: [] }),
-    u({ id: 'artillery', name: 'Field Artillery', nameRu: 'Полевая артиллерия', short: 'АРТ', symbol: 'artillery', side: 'players',
+    u({ id: 'infantry', name: 'Infantry Battalion', short: 'INF', symbol: 'infantry', side: 'players',
+      hp: 10, mp: 2, moveType: 'foot', armor: 0, defence: 20, damageCap: 1, vision: 1,
+      weapons: [{ weapon: 'rifles', count: 8 }, { weapon: 'mg', count: 2 }], abilities: [] }),
+    u({ id: 'motorized', name: 'Motorized Infantry', short: 'MOT', symbol: 'motorized', side: 'players',
+      hp: 9, mp: 3, moveType: 'wheeled', armor: 0, defence: 15, damageCap: 1, vision: 1,
+      weapons: [{ weapon: 'rifles', count: 6 }, { weapon: 'mg', count: 3 }], abilities: ['cantCrossRivers'] }),
+    u({ id: 'lightTanks', name: 'Light Tanks', short: 'LT', symbol: 'armor', side: 'players',
+      hp: 8, mp: 4, moveType: 'tracked', armor: 40, defence: 15, damageCap: 8, vision: 2,
+      weapons: [{ weapon: 'lightGuns', count: 3 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough', 'cantCrossRivers'] }),
+    u({ id: 'mediumTanks', name: 'Medium Tanks', short: 'MT', symbol: 'armor', side: 'players',
+      hp: 8, mp: 3, moveType: 'tracked', armor: 60, defence: 10, damageCap: 8, vision: 1,
+      weapons: [{ weapon: 'mainGuns', count: 2 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough', 'cantCrossRivers'] }),
+    u({ id: 'recon', name: 'Recon Battalion', short: 'REC', symbol: 'recon', side: 'players',
+      hp: 6, mp: 5, moveType: 'wheeled', armor: 0, defence: 25, damageCap: 1, vision: 5,
+      weapons: [{ weapon: 'carbines', count: 4 }, { weapon: 'acMg', count: 2 }], abilities: ['disengage', 'cantCrossRivers'] }),
+    u({ id: 'antiTank', name: 'Anti-Tank Battalion', short: 'AT', symbol: 'antitank', side: 'players',
+      hp: 6, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
+      weapons: [{ weapon: 'atGuns', count: 3 }], abilities: ['cantAssault'] }),
+    u({ id: 'artillery', name: 'Field Artillery', short: 'ART', symbol: 'artillery', side: 'players',
       hp: 6, mp: 2, moveType: 'wheeled', armor: 0, defence: 10, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire'] }),
-    u({ id: 'crawlers', name: 'Crawlers', nameRu: 'Кравлеры', short: 'CRW', symbol: 'monster', side: 'monsters',
-      hp: 12, mp: 4, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 2,
+      weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire', 'cantCrossRivers', 'cantAssault'] }),
+    u({ id: 'crawlers', name: 'Crawlers', short: 'CRW', symbol: 'monster', side: 'monsters',
+      hp: 12, mp: 3, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'claws', count: 8 }], abilities: [] }),
-    u({ id: 'carapaceCrawlers', name: 'Carapace Crawlers', nameRu: 'Панцирные кравлеры', short: 'CAR', symbol: 'monster', side: 'monsters',
-      hp: 10, mp: 3, moveType: 'foot', armor: 85, defence: 15, damageCap: 2, vision: 2,
+    u({ id: 'carapaceCrawlers', name: 'Carapace Crawlers', short: 'CAR', symbol: 'monster', side: 'monsters',
+      hp: 10, mp: 2, moveType: 'foot', armor: 85, defence: 15, damageCap: 2, vision: 1,
       weapons: [{ weapon: 'mandibles', count: 6 }], abilities: [] }),
-    u({ id: 'hermitTank', name: 'Hermit Tank', nameRu: 'Танк-отшельник', short: 'HRM', symbol: 'monsterHeavy', side: 'monsters',
-      hp: 12, mp: 2, moveType: 'tracked', armor: 90, defence: 5, damageCap: 12, vision: 3,
+    u({ id: 'hermitTank', name: 'Hermit Tank', short: 'HRM', symbol: 'monsterHeavy', side: 'monsters',
+      hp: 12, mp: 2, moveType: 'tracked', armor: 90, defence: 5, damageCap: 12, vision: 2,
       weapons: [{ weapon: 'claws', count: 4 }, { weapon: 'heavyCannon', count: 1 }], abilities: [] }),
   ].map((x) => [x.id, x]),
 );
@@ -115,4 +115,10 @@ export const TERRAIN_COVER: Record<Terrain, number> = { plain: 0, forest: 30, hi
 export const STACK_LIMIT: Record<Terrain, number> = { plain: 3, forest: 2, hills: 2, water: 0 };
 
 export const DEFEND_BONUS = 15;
+/** Extra MP to cross a river edge without a bridge. */
+export const RIVER_CROSSING_COST = 1;
+/** Added to the target's resistance when it is assaulted across a river (no bridge). */
+export const RIVER_ASSAULT_PENALTY = 20;
+/** Assault over a bridge: smaller, but still a penalty. */
+export const BRIDGE_ASSAULT_PENALTY = 10;
 export const RANGE_PENALTY_PER_HEX = 10;

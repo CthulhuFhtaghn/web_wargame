@@ -121,4 +121,6 @@ export const RIVER_CROSSING_COST = 1;
 export const RIVER_ASSAULT_PENALTY = 20;
 /** Assault over a bridge: smaller, but still a penalty. */
 export const BRIDGE_ASSAULT_PENALTY = 10;
+/** Armor at or above this counts as heavy for the return-fire setting; below (soft included) is light. */
+export const HEAVY_ARMOR = 50;
 export const RANGE_PENALTY_PER_HEX = 10;

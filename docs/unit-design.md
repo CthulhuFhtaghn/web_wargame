@@ -30,6 +30,12 @@ Terrain cover: forest +30, hills +20, open 0.
 - Range penalty: +10 per hex beyond the first, the same for every weapon.
 - River penalty: +20 when the target is **assaulted** across a river edge without a bridge, +10 when assaulted over a bridge. Ordinary fire is never affected.
 
+**Standing orders.** Set per unit, separate from the turn order, kept until changed; the enemy does not see them.
+- Return fire: any targets / light armor only (armor below 50, soft included) / heavy armor only / never. Also governs the defender's first shots in an assault.
+- Retreat on losses: a slider from Off to 90% HP. A unit that took losses this turn and is at or below that share of its max HP falls back one hex, to the enterable neighbouring hex farthest from the enemy (ZOC ignored), after the fire phase and before assaulters advance.
+
+**Stop on contact.** A move-order option: the unit halts before its next step once an enemy it did not see at the start of the turn is within its vision.
+
 **Assault.** An attack on an adjacent target can be declared as an assault (an extra option of the attack order). Units with melee weapons (Crawlers, Hermit Tank) always assault.
 - Melee weapons (marked *Melee*) are used only in an assault, never for ordinary fire or ordinary return fire.
 - The defender fires first, with all its weapons that reach (melee included), against every assault on it. The assaulter suffers that damage, and only then attacks with what is left (weapon counts shrink with the lost HP).

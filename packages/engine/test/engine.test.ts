@@ -280,6 +280,66 @@ describe('turn resolution', () => {
   });
 });
 
+describe('standing orders and move options', () => {
+  it('stop on contact: a recon halts when a new enemy comes into sight', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 0, 5), unit('m', 'crawlers', 'monsters', 9, 5)]);
+    const path = [1, 2, 3, 4, 5].map((q) => ({ q, r: 5 }));
+    s.orders = { r: { kind: 'move', path, stopOnContact: true } };
+    const { state, events } = resolveTurn(s);
+    expect(events.some((e) => e.type === 'moveBlocked' && e.reason === 'contact')).toBe(true);
+    expect(state.units.find((u) => u.id === 'r')!.pos).toEqual({ q: 4, r: 5 });
+    s.orders = { r: { kind: 'move', path } };
+    expect(resolveTurn(s).state.units.find((u) => u.id === 'r')!.pos).toEqual({ q: 5, r: 5 });
+  });
+
+  it('enemies already in sight at the start do not stop the move', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 0, 5), unit('m', 'crawlers', 'monsters', 4, 4)]);
+    s.orders = { r: { kind: 'move', path: [{ q: 1, r: 6 }, { q: 1, r: 7 }], stopOnContact: true } };
+    expect(resolveTurn(s).events.some((e) => e.type === 'moveBlocked')).toBe(false);
+  });
+
+  it('return fire setting: never, and heavy-only ignores soft attackers', () => {
+    for (const mode of ['never', 'heavy'] as const) {
+      const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 10)]);
+      s.units[1].stance = { returnFire: mode, retreatAt: 0 };
+      s.orders = { a: { kind: 'attack', targetId: 'm' } };
+      expect(resolveTurn(s).events.filter((e) => e.type === 'attack')).toHaveLength(1);
+    }
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 10)]);
+    s.units[1].stance = { returnFire: 'light', retreatAt: 0 };
+    s.orders = { a: { kind: 'attack', targetId: 'm' } };
+    expect(resolveTurn(s).events.filter((e) => e.type === 'attack')).toHaveLength(2);
+  });
+
+  it('retreat on losses: falls back one hex away from the enemy', () => {
+    let saw = false;
+    for (let seed = 1; seed < 30 && !saw; seed++) {
+      const s = openBattle([unit('a', 'infantry', 'players', 5, 5, 6), unit('m', 'crawlers', 'monsters', 6, 5)]);
+      s.rngState = seed * 977;
+      s.units[0].stance = { returnFire: 'any', retreatAt: 90 };
+      s.orders = { m: { kind: 'attack', targetId: 'a', assault: true } };
+      const { state, events } = resolveTurn(s);
+      const a = state.units.find((u) => u.id === 'a');
+      if (a && events.some((e) => e.type === 'attack' && e.targetId === 'a' && e.damage > 0)) {
+        const r = events.find((e) => e.type === 'retreat');
+        expect(r).toBeTruthy();
+        expect(hexDistance(a.pos, { q: 6, r: 5 })).toBe(2);
+        saw = true;
+      }
+    }
+    expect(saw).toBe(true);
+  });
+
+  it("the enemy's standing orders are hidden", () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
+    s.units[0].stance = { returnFire: 'never', retreatAt: 50 };
+    s.units[1].stance = { returnFire: 'never', retreatAt: 50 };
+    const v = viewFor(s, 'players');
+    expect(v.units.find((u) => u.id === 'a')!.stance).toBeTruthy();
+    expect(v.units.find((u) => u.id === 'm')!.stance).toBeUndefined();
+  });
+});
+
 describe('fog of war', () => {
   it('hides enemies outside vision and enemy orders', () => {
     const s = openBattle([unit('a', 'infantry', 'players', 0, 0), unit('m', 'crawlers', 'monsters', 10, 5)]);

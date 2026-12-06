@@ -66,3 +66,29 @@ export const symbolSvg = (symbol: string): string => {
       return frame;
   }
 };
+
+/** Hex under a map pixel (inverse of hexCenter, with cube rounding). */
+export const pixelToHex = (px: number, py: number): Hex => {
+  const r = (py - PAD) / (SIZE * 1.5);
+  const q = (px - PAD) / (SIZE * SQRT3) - r / 2;
+  let rq = Math.round(q), rr = Math.round(r);
+  const rs = Math.round(-q - r);
+  const dq = Math.abs(rq - q), dr = Math.abs(rr - r), ds = Math.abs(rs - (-q - r));
+  if (dq > dr && dq > ds) rq = -rr - rs;
+  else if (dr > ds) rr = -rq - rs;
+  return { q: rq, r: rr };
+};
+
+/** The edge nearest to a map pixel: the hex under it and the neighbour across the closest side. */
+export const edgeAtPixel = (px: number, py: number): [Hex, Hex] => {
+  const h = pixelToHex(px, py);
+  const c = hexCenter(h);
+  const dirs: Hex[] = [{ q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 }];
+  let best = dirs[0], bestD = Infinity;
+  for (const d of dirs) {
+    const n = hexCenter({ q: h.q + d.q, r: h.r + d.r });
+    const d2 = Math.hypot((c.x + n.x) / 2 - px, (c.y + n.y) / 2 - py);
+    if (d2 < bestD) { bestD = d2; best = d; }
+  }
+  return [h, { q: h.q + best.q, r: h.r + best.r }];
+};

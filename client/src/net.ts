@@ -1,4 +1,4 @@
-import type { ClientMessage, ServerMessage } from '@wargame/engine';
+import type { ClientMessage, ScenarioFile, ServerMessage } from '@wargame/engine';
 import { BattleRoom } from '../../server/src/room.ts';
 
 /** Offline build: the authoritative server runs inside this tab (no network). */
@@ -13,6 +13,7 @@ export class ServerLink {
     private onMessage: (m: ServerMessage) => void,
     private onStatus: (connected: boolean) => void,
     private onOpen: () => void,
+    _scenario?: ScenarioFile,
   ) {
     this.open();
   }
@@ -46,8 +47,8 @@ export class ServerLink {
 export class LocalLink {
   private handlers: ReturnType<BattleRoom['connect']>;
 
-  constructor(onMessage: (m: ServerMessage) => void, onStatus: (connected: boolean) => void, onOpen: () => void) {
-    const room = new BattleRoom();
+  constructor(onMessage: (m: ServerMessage) => void, onStatus: (connected: boolean) => void, onOpen: () => void, scenario?: ScenarioFile) {
+    const room = new BattleRoom(scenario);
     this.handlers = room.connect({ send: (m) => queueMicrotask(() => onMessage(JSON.parse(JSON.stringify(m)))) });
     queueMicrotask(() => { onStatus(true); onOpen(); });
   }

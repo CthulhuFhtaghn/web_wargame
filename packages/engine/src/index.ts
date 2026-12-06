@@ -11,3 +11,4 @@ export * from './scenarioFile.ts';
 export * from './victory.ts';
 export * from './scenario.ts';
 export * from './protocol.ts';
+export * from './scenarioEdit.ts';

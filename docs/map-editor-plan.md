@@ -164,8 +164,8 @@ Each stage is one PR and leaves the game working.
 2. **Objectives and turn limit** (done). `checkVictory` with `destroyAll`, `hold`, `protect`, `survive` and the turn limit; objectives in `GameView`, flags on the map and an objectives block in the battle panel (desktop and mobile), "Turn 5 / 12". Monster AI heads for objective hexes when there are any. Tests for each kind.
 3. **Battle from a scenario, any number of forces** (done). `BattleRoom(scenario)`, `restart` with an optional scenario, `takeForce`, force picker in the top bar, a colour tint per force on the counters, title from the scenario, "Load map file" button in the battle. Tests for the server-side validation and force switching.
 4. **Client refactor** (done). Move map drawing and pan/zoom/touch out of `main.ts` into `client/src/map/`. No visible change; check desktop and mobile by hand.
-5. **Editor MVP (desktop).** Editor page, terrain brush + fill, river and bridge tools, forces panel and unit placement, objective tool, map size, undo/redo, autosave, download/open, validation panel, "Test battle" offline.
-6. **Editor on mobile.** Bottom sheet tabs, two-finger pan, hand tool, touch edge picking, tested on a phone and with `?ui=mobile`.
+5. **Editor MVP (desktop)** (done). Editor page, terrain brush + fill, river and bridge tools, forces panel and unit placement, objective tool, map size, undo/redo, autosave, download/open, validation panel, "Test battle" offline.
+6. **Editor on mobile** (done). Bottom sheet tabs, two-finger pan, hand tool, touch edge picking, tested on a phone and with `?ui=mobile`.
 7. **Polish.** Resize anchor, brush size 3, unit HP/stance presets, copy/paste JSON, offline single-file build includes the editor, README section.
 
 Later (not in this plan): more monster AI settings per scenario, per-force objectives, scenario list on the server and in the lobby, mirrored/random map generation, Canvas renderer if very large maps get slow.

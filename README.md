@@ -47,9 +47,17 @@ client            battle screen: Vite + TypeScript, map drawn in SVG
 
 The client detects the device on load (and on resize): a touch-first device (`pointer: coarse`, no hover) or a screen narrower than 760 px gets the mobile layout. The map fills the screen and the side panel becomes a bottom sheet with tabs (Selected / Battalions / Log). Touch controls: tap = click, drag = pan, pinch = zoom, long press = hex menu. The forecast of an attack order is shown under the order in the Selected tab. Force a layout with `?ui=mobile` or `?ui=desktop`.
 
-## Scenarios
+## Scenarios and the map editor
 
-A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers and bridges on hex edges), player forces (one player commands one force), monsters and objectives. The format and its checks are in `packages/engine/src/scenarioFile.ts`; built-in scenarios live in `packages/engine/scenarios/`. The map editor that will create these files is planned in [docs/map-editor-plan.md](docs/map-editor-plan.md). 
+A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers and bridges on hex edges), player forces (one player commands one force), monsters and objectives. The format and its checks are in `packages/engine/src/scenarioFile.ts`, editing operations in `scenarioEdit.ts`; built-in scenarios live in `packages/engine/scenarios/`. Plan: [docs/map-editor-plan.md](docs/map-editor-plan.md).
+
+The **map editor** opens with the **Editor** button in the battle (or `#editor` at the end of the address):
+
+- Tools: **Terrain** (brush of 1 hex or hex + neighbours), **Fill**, **River** (click near a hex side, or drag along the sides), **Bridge** (on a river), **Units** (pick a force or Monsters, then a unit type), **Erase**, **Objective** (mark hexes of a hold / protect objective), **Select** (look at a hex, change a unit's force or HP, delete it, drag it to another hex).
+- Map tab: name, description, size (east/south sides grow or shrink), forces, turn limit and objectives. File tab: the list of problems that stop the map from being played, Open / Download / Copy JSON, the built-in map, a new empty map, and (online) "Play online on this map".
+- Undo / Redo (Ctrl+Z / Ctrl+Shift+Z). The draft is kept in the browser.
+- **Test battle** plays the map right in the tab (the server isn't involved); **Back to editor** returns to the draft.
+- Desktop: left button uses the tool, right click looks at a hex, right drag pans, wheel zooms. Phone: one finger uses the tool, two fingers pan and zoom, a tap works as a click, long press looks at a hex; the **Hand** tool makes one finger pan.
 
 ## Rules implemented so far
 

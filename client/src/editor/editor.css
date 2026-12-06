@@ -1,0 +1,33 @@
+/* Map editor (editor.ts). Shares the battle screen's layout, panels and mobile bottom sheet. */
+.ed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; margin-bottom: 10px; }
+.ed-grid button { padding: 7px 6px; }
+.ed-hint { font-size: 12px; margin: 2px 0 12px; }
+#ed-options h3, #ed-map h3, #ed-file h3 { margin-top: 4px; }
+button.sw { border-width: 2px; }
+button.sw.t-plain { background: #56703f; } button.sw.t-forest { background: #2f4d27; }
+button.sw.t-hills { background: #6e5d3c; } button.sw.t-water { background: #2d5878; }
+button.sw.active { border-color: var(--gold); color: #fff; font-weight: 600; }
+.ed-units { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ed-units button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px; }
+.ed-units svg { flex: none; background: #c9dcf5; border-radius: 3px; }
+.ed-units svg .sym { fill: none; stroke: #1b2230; stroke-width: 1.6; } .ed-units svg .symfill { fill: #1b2230; }
+.ed-wide { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+.ed-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.ed-row input:not([type=checkbox]), .ed-row select, .ed-field input, .ed-field textarea {
+  font: inherit; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-width: 0;
+}
+.ed-row input[type=number] { width: 64px; }
+.ed-row input:not([type]) { flex: 1; }
+.ed-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+.ed-field textarea { resize: vertical; }
+.ed-unit { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--panel2); }
+.ed-unit.sel { outline: 1px solid var(--gold); }
+.ed-obj { padding: 6px 8px; margin-bottom: 6px; border-radius: 6px; background: var(--panel2); }
+.ed-obj .ed-row { margin: 3px 0; }
+.ed-errors { color: #f08a86; font-size: 13px; max-height: 200px; overflow-y: auto; }
+.ed-errors div { padding: 2px 0; }
+.ed-active-obj { fill: rgba(227, 179, 65, .25); pointer-events: none; }
+.ed-edge-hover { stroke: #ffe680; stroke-width: 6; stroke-linecap: round; pointer-events: none; opacity: .9; }
+body.mobile .ed-grid button, body.mobile .ed-units button { min-height: 44px; }
+body.mobile .ed-row input, body.mobile .ed-row select, body.mobile .ed-field input { font-size: 16px; padding: 8px; }
+body.mobile #side .panel[data-tab] { max-height: 42dvh; }

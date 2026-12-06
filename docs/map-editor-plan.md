@@ -161,16 +161,16 @@ The client already has a mobile mode (`body.mobile`, bottom sheet with tabs, tap
 Each stage is one PR and leaves the game working.
 
 1. **Scenario format in the engine.** `ScenarioFile` type with forces and objectives, `validateScenario`, `scenarioToState`/`stateToScenario`, River Bridgehead as JSON (two forces, `destroyAll`), tests (round trip, the demo gives the same state, each validation error). No visible change.
-2. **Objectives and turn limit.** `checkVictory` with `destroyAll`, `hold`, `protect`, `survive` and the turn limit; objectives in `GameView`, flags on the map and an objectives block in the battle panel (desktop and mobile), "Turn 5 / 12". Tests for each kind.
-3. **Battle from a scenario, any number of forces.** `BattleRoom(scenario)`, `restart` with an optional scenario, `takeForce`, force picker in the top bar, title from the scenario, "Load map file" button in the battle. Tests for the server-side validation and force switching.
+2. **Objectives and turn limit.** `checkVictory` with `destroyAll`, `hold`, `protect`, `survive` and the turn limit; objectives in `GameView`, flags on the map and an objectives block in the battle panel (desktop and mobile), "Turn 5 / 12". Monster AI heads for objective hexes when there are any. Tests for each kind.
+3. **Battle from a scenario, any number of forces.** `BattleRoom(scenario)`, `restart` with an optional scenario, `takeForce`, force picker in the top bar, a colour tint per force on the counters, title from the scenario, "Load map file" button in the battle. Tests for the server-side validation and force switching.
 4. **Client refactor.** Move map drawing and pan/zoom/touch out of `main.ts` into `client/src/map/`. No visible change; check desktop and mobile by hand.
 5. **Editor MVP (desktop).** Editor page, terrain brush + fill, river and bridge tools, forces panel and unit placement, objective tool, map size, undo/redo, autosave, download/open, validation panel, "Test battle" offline.
 6. **Editor on mobile.** Bottom sheet tabs, two-finger pan, hand tool, touch edge picking, tested on a phone and with `?ui=mobile`.
 7. **Polish.** Resize anchor, brush size 3, unit HP/stance presets, copy/paste JSON, offline single-file build includes the editor, README section.
 
-Later (not in this plan): monster AI settings per scenario (for example "defend these hexes"), per-force objectives, scenario list on the server and in the lobby, mirrored/random map generation, Canvas renderer if very large maps get slow.
+Later (not in this plan): more monster AI settings per scenario, per-force objectives, scenario list on the server and in the lobby, mirrored/random map generation, Canvas renderer if very large maps get slow.
 
-## 7. Open questions
+## 7. Monster AI and force colours
 
-1. **Monster AI and objectives.** Today the AI pushes west towards the players. With `hold` objectives it should probably also guard and counter-attack objective hexes; proposed for stage 2 as a simple rule (monsters near an objective move to it), to be confirmed.
-2. **Force colours.** Proposed: each force gets its own counter colour from a fixed palette, both in the editor and in battle.
+- **Monsters go for objective hexes** (Egor). When the scenario has objective hexes (`hold` or `protect`), the monster AI moves towards the nearest of them and attacks player units standing on or near them; without objective hexes it keeps today's behaviour (push west). Done in stage 2 together with objectives.
+- **Force colours** (Egor). Each player force gets its own tint of the players' counter colour from a fixed palette, both in the editor and in battle. Done in stage 3 (forces in battle); the editor uses the same palette.

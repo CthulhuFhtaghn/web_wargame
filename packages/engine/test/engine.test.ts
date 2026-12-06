@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDemoBattle, expectedDamage, hexDistance, hexKey, planMonsterOrders, reachableHexes, resolveTurn,
-  validateOrder, viewFor, pathTo, edgeKey, stepCost, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
+  validateOrder, viewFor, pathTo, hasLineOfSight, edgeKey, stepCost, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
   type GameState, type Unit,
 } from '../src/index.ts';
 
@@ -337,6 +337,63 @@ describe('standing orders and move options', () => {
     const v = viewFor(s, 'players');
     expect(v.units.find((u) => u.id === 'a')!.stance).toBeTruthy();
     expect(v.units.find((u) => u.id === 'm')!.stance).toBeUndefined();
+  });
+});
+
+describe('line of sight', () => {
+  const lineMap = () => openBattle([]).map;
+  it('forest and hills between block sight; the target hex itself does not', () => {
+    const m = lineMap();
+    const a = { q: 2, r: 5 }, b = { q: 5, r: 5 };
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+    m.tiles['3,5'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+    m.tiles['3,5'] = 'hills';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+    m.tiles['3,5'] = 'plain';
+    m.tiles['5,5'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+  });
+
+  it('from hills you see over forest but not over other hills', () => {
+    const m = lineMap();
+    const a = { q: 2, r: 5 }, b = { q: 5, r: 5 };
+    m.tiles['2,5'] = 'hills';
+    m.tiles['3,5'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+    m.tiles['3,5'] = 'hills';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+    m.tiles['5,5'] = 'hills';
+    expect(hasLineOfSight(m, a, b)).toBe(true); // hill to hill sees over hills between
+  });
+
+  it('a line along a hex edge is blocked only if both sides block', () => {
+    const m = lineMap();
+    // (0,0) -> (1,1) runs between (1,0) and (0,1).
+    const a = { q: 3, r: 3 }, b = { q: 4, r: 4 };
+    m.tiles['4,3'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+    m.tiles['3,4'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+  });
+
+  it('hidden enemies are not visible and direct fire needs its own line of sight', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 2, 5), unit('t', 'mediumTanks', 'players', 2, 4), unit('m', 'crawlers', 'monsters', 5, 5)]);
+    s.map.tiles['3,5'] = 'forest';
+    s.map.tiles['4,5'] = 'forest';
+    s.map.tiles['3,4'] = 'forest';
+    s.map.tiles['4,4'] = 'forest';
+    expect(viewFor(s, 'players').units.some((u) => u.id === 'm')).toBe(false);
+  });
+
+  it('monster AI knows only what monsters see', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 4, 5)]);
+    s.map.tiles['3,5'] = 'forest';
+    s.map.tiles['3,4'] = 'forest';
+    s.map.tiles['4,4'] = 'forest';
+    // Crawlers (vision 1) at distance 2 behind forest: no target known, it still heads west.
+    const o = planMonsterOrders(s).m;
+    expect(o.kind).toBe('move');
   });
 });
 

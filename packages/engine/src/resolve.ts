@@ -1,7 +1,7 @@
 import { hexDistance, hexKey, neighbors as neighborsOf, type Hex } from './hex.ts';
 import { createRng } from './rng.ts';
 import {
-  damagePerHit, firesBackAt, hasAbility, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
+  damagePerHit, firesBackAt, hasAbility, hasLineOfFire, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
 
@@ -34,7 +34,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
       unit: m.unit, path: m.order.path, from: m.unit.pos, done: false, travelled: [] as Hex[],
       stopOnContact: !!m.order.stopOnContact,
       // Enemies this unit already saw when the turn began: only new ones count as contact.
-      seen: new Set(alive().filter((e) => e.side !== m.unit.side && sees(m.unit, e)).map((e) => e.id)),
+      seen: new Set(alive().filter((e) => e.side !== m.unit.side && sees(state.map, m.unit, e)).map((e) => e.id)),
       blocked: null as Extract<TurnEvent, { type: 'moveBlocked' }> | null, tie: rng.next(), firstTime: Infinity,
     }));
 
@@ -61,7 +61,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     };
     const units = alive();
     // Stop on contact: a new enemy came into sight (by our move or theirs) before this step.
-    if (m.stopOnContact && units.some((e) => e.side !== m.unit.side && !m.seen.has(e.id) && sees(m.unit, e))) { stop('contact', m.unit.pos); continue; }
+    if (m.stopOnContact && units.some((e) => e.side !== m.unit.side && !m.seen.has(e.id) && sees(state.map, m.unit, e))) { stop('contact', m.unit.pos); continue; }
     const there = units.filter((u) => u.id !== m.unit.id && hexKey(u.pos) === hexKey(next));
     const zoc = zocHexes(units, m.unit.side);
     const enemyThere = there.some((u) => u.side !== m.unit.side);
@@ -71,7 +71,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     m.travelled.push(next);
     if (index === m.path.length - 1) m.done = true;
     else if (zoc.has(hexKey(next))) stop('zoc', next);
-    else if (m.stopOnContact && units.some((e) => e.side !== m.unit.side && !m.seen.has(e.id) && sees(m.unit, e))) stop('contact', next);
+    else if (m.stopOnContact && units.some((e) => e.side !== m.unit.side && !m.seen.has(e.id) && sees(state.map, m.unit, e))) stop('contact', next);
   }
   // Events in the order units started moving: each move followed by why it stopped early.
   for (const m of [...movers].sort((a, b) => a.firstTime - b.firstTime || a.tie - b.tie)) {
@@ -137,6 +137,10 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
       events.push({ type: 'attackFailed', attackerId: attacker.id, targetId: target.id, reason: 'notVisible' });
       continue;
     }
+    if (!hasLineOfFire(state.map, attacker, target)) {
+      events.push({ type: 'attackFailed', attackerId: attacker.id, targetId: target.id, reason: 'noLineOfSight' });
+      continue;
+    }
     const d = hexDistance(attacker.pos, target.pos);
     const assault = !!order.assault || mustAssault(attacker);
     // An assault needs the target in the adjacent hex (it may have moved away).
@@ -167,6 +171,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
       !returnedFire.has(target.id) &&
       !noReturn(attacker, target) &&
       firesBackAt(target, attacker) &&
+      hasLineOfFire(state.map, target, attacker) &&
       weaponsInRange(target, hexDistance(target.pos, attacker.pos)).length > 0;
     if (canReturn) {
       returnedFire.add(target.id);

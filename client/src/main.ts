@@ -1,7 +1,7 @@
 import {
   UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
-  canAttack, hasAbility, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, type Stance,
+  canAttack, hasAbility, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, type Stance,
   type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -138,7 +138,7 @@ const reachFor = (u: Unit): Reachable => {
   if (reachCache?.id !== u.id || reachCache.turn !== view.turn) reachCache = { id: u.id, turn: view.turn, r: reachableHexes(view.map, view.units, u) };
   return reachCache.r;
 };
-const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && canAttack(u, t));
+const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && canAttack(u, t) && hasLineOfFire(view!.map, u, t));
 /** Assault is the only way to attack: melee units, or a target reachable only by melee weapons. */
 const assaultOnly = (u: Unit, t: Unit) => mustAssault(u) || weaponsInRange(u, hexDistance(u.pos, t.pos)).length === 0;
 /** Both fire and assault are possible: the order gets an "Assault" option. */
@@ -340,7 +340,7 @@ svg.addEventListener('click', (e) => {
   const sel = selected();
 
   if (sel && mine(sel) && canIssue()) {
-    const enemies = here.filter((u) => u.side !== sel.side && canAttack(sel, u));
+    const enemies = here.filter((u) => u.side !== sel.side && canAttack(sel, u) && hasLineOfFire(view!.map, sel, u));
     if (enemies.length) {
       // In an enemy stack, aim at the target we expect to hurt most.
       const dmg = (t: Unit) => expectedDamage(sel, t, view!.map, false, assaultOnly(sel, t));
@@ -599,7 +599,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- Side panels ----------
 const BLOCK_TEXT = { zoc: 'enemy zone of control', occupied: 'path blocked by the enemy', full: 'hex is full', contact: 'enemy spotted' } as const;
-const FAIL_TEXT = { outOfRange: 'target out of range', notVisible: 'target not visible', targetGone: 'target is gone' } as const;
+const FAIL_TEXT = { outOfRange: 'target out of range', notVisible: 'target not visible', noLineOfSight: 'no line of sight', targetGone: 'target is gone' } as const;
 let historyOpen = false;
 
 /** One line of a unit's history, written from that unit's point of view. */
@@ -663,6 +663,7 @@ function renderHexPanel(el: HTMLElement, k: string) {
       <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
     </div>
     ${riverNote(k)}
+    ${terrain === 'forest' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it, unless one side is on hills.</div>' : terrain === 'hills' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it. Units here see over forest.</div>' : ''}
     <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
       <tr><td>movement points</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
     ${here.length ? '<h3 style="margin-top:10px">Units</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
@@ -728,7 +729,9 @@ function renderUnitPanel() {
       // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
       const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;
       if (hovered && hovered.side !== u.side) {
-        if (canAttack(u, hovered)) {
+        if (canAttack(u, hovered) && !hasLineOfFire(view.map, u, hovered)) {
+          html += `<div class="preview">No line of sight to ${label(hovered.id)}: forest or hills in between</div>`;
+        } else if (canAttack(u, hovered)) {
           const line = (assault: boolean) => {
             const f = attackForecast(u, hovered, assault);
             return `<div>${assault ? 'Assault' : 'Fire'}: deal ≈ <b>${f.dealt}</b>, take ≈ <b>${f.taken}</b> <span class="muted">${f.returnNote}</span></div>`;

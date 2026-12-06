@@ -60,12 +60,11 @@ Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit
 - **Stop on contact** (move option): the unit halts as soon as an enemy it did not see at the start of the turn comes into its sight.
 - **Standing orders** (kept from turn to turn, hidden from the enemy): *Return fire* — any targets, light armor only (armor < 50, soft included), heavy armor only, or never; applies to return fire and to the defender's first shots in an assault. *Retreat on losses* — a unit that took losses and fell to the chosen HP % falls back one hex away from the enemy, after the fire phase (before assaulters advance).
 - **Simultaneous fire:** damage is computed from HP at the start of the fire phase and applied at the end.
-- **Vision:** units see up to their vision range, without line of sight.
+- **Vision and line of sight:** a unit sees hexes within its vision range if the line between hex centres is clear. Forest and hills between the two hexes block it (the target's own hex never does); a unit on hills sees over forest, and hill-to-hill sees over hills; a line running exactly along a hex edge is blocked only if both hexes beside it block; adjacent hexes always see each other. Direct-fire units need their own line of sight to the target; Indirect Fire units (artillery, mortars) can fire at any hex their side sees. Stop on contact uses the unit's own sight. The monster AI only knows what the monsters see; with no player in sight they push west.
 - **Monster AI:** attacks the target in range it expects to hurt most, otherwise moves toward the nearest player unit.
 
 ## Not done yet
 
 - Breakthrough (tanks advancing into a vacated hex).
-- Line of sight and indirect fire as a separate rule: for now any visible target in range can be shot.
 - Rooms and a lobby: the server runs one battle for everyone; players take the "Commander 1/2" seats. A free seat's units can be commanded by any player, so solo play works.
 - Saved games, accounts.

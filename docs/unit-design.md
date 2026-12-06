@@ -30,6 +30,12 @@ Terrain cover: forest +30, hills +20, open 0.
 - Range penalty: +10 per hex beyond the first, the same for every weapon.
 - River penalty: +20 when the target is **assaulted** across a river edge without a bridge, +10 when assaulted over a bridge. Ordinary fire is never affected.
 
+**Line of sight.** Traced from hex centre to hex centre; only the hexes in between matter (a unit in a forest can be seen, the forest gives it cover).
+- Forest blocks, unless the observer or the target is on hills.
+- Hills block, unless both the observer and the target are on hills.
+- A line exactly along a hex edge is blocked only if both hexes beside it block. Adjacent hexes always see each other.
+- A side sees a hex if any of its units has it within vision range and in line of sight. Direct fire needs the shooter's own line of sight; Indirect Fire needs only that the side sees the target.
+
 **Standing orders.** Set per unit, separate from the turn order, kept until changed; the enemy does not see them.
 - Return fire: any targets / light armor only (armor below 50, soft included) / heavy armor only / never. Also governs the defender's first shots in an assault.
 - Retreat on losses: a slider from Off to 90% HP. A unit that took losses this turn and is at or below that share of its max HP falls back one hex, to the enterable neighbouring hex farthest from the enemy (ZOC ignored), after the fire phase and before assaulters advance.

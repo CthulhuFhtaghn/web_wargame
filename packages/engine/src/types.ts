@@ -61,7 +61,7 @@ export type TurnEvent =
   | { type: 'attack'; attackerId: string; targetId: string; returnFire: boolean; assault?: boolean; shots: number; hits: number; saved: number; damage: number; rerolled?: number }
   | { type: 'advance'; unitId: string; from: Hex; to: Hex }
   | { type: 'retreat'; unitId: string; from: Hex; to: Hex }
-  | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'targetGone' }
+  | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'noLineOfSight' | 'targetGone' }
   | { type: 'destroyed'; unitId: string };
 
 /** What one player is allowed to see. */

@@ -48,6 +48,7 @@ const PLAYER_UNITS: Placement[] = [
   ['infantry', 2, 9, 'alpha'],
   ['antiTank', 3, 6, 'alpha'],
   ['artillery', 0, 5, 'alpha'],
+  ['mortars', 1, 3, 'alpha'],
   ['motorized', 3, 4, 'bravo'],
   ['lightTanks', 4, 8, 'bravo'],
   ['mediumTanks', 4, 6, 'bravo'],

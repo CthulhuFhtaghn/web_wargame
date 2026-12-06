@@ -24,7 +24,7 @@ export interface UnitType {
   /** Short label for the counter on the map. */
   short: string;
   /** Counter symbol family, used by the client to draw a NATO-like icon. */
-  symbol: 'infantry' | 'motorized' | 'armor' | 'recon' | 'antitank' | 'artillery' | 'monster' | 'monsterHeavy';
+  symbol: 'infantry' | 'motorized' | 'armor' | 'recon' | 'antitank' | 'artillery' | 'mortar' | 'monster' | 'monsterHeavy';
   side: Side;
   hp: number;
   mp: number;
@@ -53,6 +53,7 @@ export const WEAPONS: Record<string, WeaponProfile> = Object.fromEntries(
     w('mainGuns', 'Main guns', 45, 40, 2, 2),
     w('atGuns', 'AT guns', 45, 55, 3, 2),
     w('howitzers', 'Howitzers', 35, 30, 2, 8, 2),
+    w('mortars', 'Mortars', 30, 10, 1, 4, 2),
     // Monster weapons
     w('claws', 'Claws', 25, 0, 1, 1, 1, true),
     w('mandibles', 'Mandibles', 35, 20, 1, 1),
@@ -85,6 +86,9 @@ export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
     u({ id: 'artillery', name: 'Field Artillery', short: 'ART', symbol: 'artillery', side: 'players',
       hp: 6, mp: 2, moveType: 'wheeled', armor: 0, defence: 10, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire', 'cantCrossRivers', 'cantAssault'] }),
+    u({ id: 'mortars', name: 'Mortar Battalion', short: 'MOR', symbol: 'mortar', side: 'players',
+      hp: 6, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
+      weapons: [{ weapon: 'mortars', count: 4 }], abilities: ['indirectFire', 'cantAssault'] }),
     u({ id: 'crawlers', name: 'Crawlers', short: 'CRW', symbol: 'monster', side: 'monsters',
       hp: 12, mp: 3, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'claws', count: 8 }], abilities: [] }),

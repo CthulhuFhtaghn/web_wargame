@@ -71,6 +71,7 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | Recon Battalion | 6 | 5 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage; Can't Cross Rivers |
 | Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | Can't Use Assault |
 | Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire; Can't Cross Rivers; Can't Use Assault |
+| Mortar Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | Mortars ×4 | Indirect Fire; Can't Use Assault |
 
 ### Player weapon profiles
 
@@ -85,6 +86,7 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | Main guns | 45 | 40 | 2 | 2 | Medium Tanks |
 | AT guns | 45 | 55 | 3 | 2 | Anti-Tank |
 | Howitzers | 35 | 30 | 2 | 2–8 | Field Artillery |
+| Mortars | 30 | 10 | 1 | 2–4 | Mortar Battalion |
 
 ## Monster units
 
@@ -114,11 +116,11 @@ Only player units have special abilities. Passive abilities are always on; toggl
 | --- | --- | --- | --- |
 | Breakthrough | Light tanks, Medium Tanks | Togglable | Move into a hex just vacated by a destroyed or retreating enemy, ignoring enemy zones of control for that move. |
 | Disengage | Recon Battalion | Passive | Ignores enemy zones of control when leaving an adjacent hex. |
-| Indirect Fire | Field Artillery | Passive | Fires at any visible hex within weapon range; no line of sight needed. |
+| Indirect Fire | Field Artillery, Mortar Battalion | Passive | Fires at any visible hex within weapon range; no line of sight needed. |
 | Deploy | Field Artillery | Passive | Cannot fire in a turn it has moved. |
 | No Return Fire | Field Artillery | Passive | A unit attacked by Field Artillery cannot fire back at it, and Field Artillery never fires back when it is attacked. |
 | Can't Cross Rivers | Motorized Infantry, Light Tanks, Medium Tanks, Recon Battalion, Field Artillery | Passive | Vehicles cross a river only by a bridge. |
-| Can't Use Assault | Anti-Tank Battalion, Field Artillery | Passive | The unit attacks only by fire, never by assault. |
+| Can't Use Assault | Anti-Tank Battalion, Field Artillery, Mortar Battalion | Passive | The unit attacks only by fire, never by assault. |
 
 ## Balance notes
 

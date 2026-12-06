@@ -1,6 +1,6 @@
 import {
-  canCommand, createDemoBattle, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
-  type ClientMessage, type GameState, type Order, type ServerMessage, type SlotStatus, type TurnRecord,
+  canCommand, createDemoBattle, normalizeStance, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
+  type ClientMessage, type GameState, type Order, type Stance, type ServerMessage, type SlotStatus, type TurnRecord,
 } from '@wargame/engine';
 
 export interface Connection {
@@ -46,6 +46,7 @@ export class BattleRoom {
     if (!player) return conn.send({ t: 'error', message: 'Send join first' });
     switch (msg.t) {
       case 'order': return this.setOrder(player, msg.unitId, msg.order);
+      case 'stance': return this.setStance(player, msg.unitId, msg.stance);
       case 'ready': return this.setReady(player, msg.ready);
       case 'restart': return this.restart();
     }
@@ -95,6 +96,17 @@ export class BattleRoom {
       if (!res.ok) return player.conn.send({ t: 'error', message: res.error });
       this.state.orders[unitId] = res.order;
     }
+    this.broadcast();
+  }
+
+  /** Standing orders (return fire, retreat): kept on the unit from turn to turn. */
+  private setStance(player: Player, unitId: string, stance: Stance) {
+    if (this.state.status !== 'orders') return;
+    const unit = this.state.units.find((u) => u.id === unitId);
+    if (!unit || !canCommand(unit, player.slot, this.slotStatus())) {
+      return player.conn.send({ t: 'error', message: 'You cannot command this unit' });
+    }
+    unit.stance = normalizeStance(stance);
     this.broadcast();
   }
 

@@ -1,4 +1,5 @@
 export * from './hex.ts';
+export * from './los.ts';
 export * from './data.ts';
 export * from './types.ts';
 export * from './rng.ts';

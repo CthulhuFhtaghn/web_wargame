@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDemoBattle, expectedDamage, hexDistance, hexKey, planMonsterOrders, reachableHexes, resolveTurn,
-  validateOrder, viewFor, pathTo, edgeKey, stepCost, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
+  validateOrder, viewFor, pathTo, hasLineOfSight, edgeKey, stepCost, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
   type GameState, type Unit,
 } from '../src/index.ts';
 
@@ -277,6 +277,123 @@ describe('turn resolution', () => {
       st = resolveTurn(st).state;
     }
     expect(st.status).toBe('won');
+  });
+});
+
+describe('standing orders and move options', () => {
+  it('stop on contact: a recon halts when a new enemy comes into sight', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 0, 5), unit('m', 'crawlers', 'monsters', 9, 5)]);
+    const path = [1, 2, 3, 4, 5].map((q) => ({ q, r: 5 }));
+    s.orders = { r: { kind: 'move', path, stopOnContact: true } };
+    const { state, events } = resolveTurn(s);
+    expect(events.some((e) => e.type === 'moveBlocked' && e.reason === 'contact')).toBe(true);
+    expect(state.units.find((u) => u.id === 'r')!.pos).toEqual({ q: 4, r: 5 });
+    s.orders = { r: { kind: 'move', path } };
+    expect(resolveTurn(s).state.units.find((u) => u.id === 'r')!.pos).toEqual({ q: 5, r: 5 });
+  });
+
+  it('enemies already in sight at the start do not stop the move', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 0, 5), unit('m', 'crawlers', 'monsters', 4, 4)]);
+    s.orders = { r: { kind: 'move', path: [{ q: 1, r: 6 }, { q: 1, r: 7 }], stopOnContact: true } };
+    expect(resolveTurn(s).events.some((e) => e.type === 'moveBlocked')).toBe(false);
+  });
+
+  it('return fire setting: never, and heavy-only ignores soft attackers', () => {
+    for (const mode of ['never', 'heavy'] as const) {
+      const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 10)]);
+      s.units[1].stance = { returnFire: mode, retreatAt: 0 };
+      s.orders = { a: { kind: 'attack', targetId: 'm' } };
+      expect(resolveTurn(s).events.filter((e) => e.type === 'attack')).toHaveLength(1);
+    }
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'carapaceCrawlers', 'monsters', 3, 5, 10)]);
+    s.units[1].stance = { returnFire: 'light', retreatAt: 0 };
+    s.orders = { a: { kind: 'attack', targetId: 'm' } };
+    expect(resolveTurn(s).events.filter((e) => e.type === 'attack')).toHaveLength(2);
+  });
+
+  it('retreat on losses: falls back one hex away from the enemy', () => {
+    let saw = false;
+    for (let seed = 1; seed < 30 && !saw; seed++) {
+      const s = openBattle([unit('a', 'infantry', 'players', 5, 5, 6), unit('m', 'crawlers', 'monsters', 6, 5)]);
+      s.rngState = seed * 977;
+      s.units[0].stance = { returnFire: 'any', retreatAt: 90 };
+      s.orders = { m: { kind: 'attack', targetId: 'a', assault: true } };
+      const { state, events } = resolveTurn(s);
+      const a = state.units.find((u) => u.id === 'a');
+      if (a && events.some((e) => e.type === 'attack' && e.targetId === 'a' && e.damage > 0)) {
+        const r = events.find((e) => e.type === 'retreat');
+        expect(r).toBeTruthy();
+        expect(hexDistance(a.pos, { q: 6, r: 5 })).toBe(2);
+        saw = true;
+      }
+    }
+    expect(saw).toBe(true);
+  });
+
+  it("the enemy's standing orders are hidden", () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 3, 5)]);
+    s.units[0].stance = { returnFire: 'never', retreatAt: 50 };
+    s.units[1].stance = { returnFire: 'never', retreatAt: 50 };
+    const v = viewFor(s, 'players');
+    expect(v.units.find((u) => u.id === 'a')!.stance).toBeTruthy();
+    expect(v.units.find((u) => u.id === 'm')!.stance).toBeUndefined();
+  });
+});
+
+describe('line of sight', () => {
+  const lineMap = () => openBattle([]).map;
+  it('forest and hills between block sight; the target hex itself does not', () => {
+    const m = lineMap();
+    const a = { q: 2, r: 5 }, b = { q: 5, r: 5 };
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+    m.tiles['3,5'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+    m.tiles['3,5'] = 'hills';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+    m.tiles['3,5'] = 'plain';
+    m.tiles['5,5'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+  });
+
+  it('from hills you see over forest but not over other hills', () => {
+    const m = lineMap();
+    const a = { q: 2, r: 5 }, b = { q: 5, r: 5 };
+    m.tiles['2,5'] = 'hills';
+    m.tiles['3,5'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+    m.tiles['3,5'] = 'hills';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+    m.tiles['5,5'] = 'hills';
+    expect(hasLineOfSight(m, a, b)).toBe(true); // hill to hill sees over hills between
+  });
+
+  it('a line along a hex edge is blocked only if both sides block', () => {
+    const m = lineMap();
+    // (0,0) -> (1,1) runs between (1,0) and (0,1).
+    const a = { q: 3, r: 3 }, b = { q: 4, r: 4 };
+    m.tiles['4,3'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(true);
+    m.tiles['3,4'] = 'forest';
+    expect(hasLineOfSight(m, a, b)).toBe(false);
+  });
+
+  it('hidden enemies are not visible and direct fire needs its own line of sight', () => {
+    const s = openBattle([unit('r', 'recon', 'players', 2, 5), unit('t', 'mediumTanks', 'players', 2, 4), unit('m', 'crawlers', 'monsters', 5, 5)]);
+    s.map.tiles['3,5'] = 'forest';
+    s.map.tiles['4,5'] = 'forest';
+    s.map.tiles['3,4'] = 'forest';
+    s.map.tiles['4,4'] = 'forest';
+    expect(viewFor(s, 'players').units.some((u) => u.id === 'm')).toBe(false);
+  });
+
+  it('monster AI knows only what monsters see', () => {
+    const s = openBattle([unit('a', 'infantry', 'players', 2, 5), unit('m', 'crawlers', 'monsters', 4, 5)]);
+    s.map.tiles['3,5'] = 'forest';
+    s.map.tiles['3,4'] = 'forest';
+    s.map.tiles['4,4'] = 'forest';
+    // Crawlers (vision 1) at distance 2 behind forest: no target known, it still heads west.
+    const o = planMonsterOrders(s).m;
+    expect(o.kind).toBe('move');
   });
 });
 

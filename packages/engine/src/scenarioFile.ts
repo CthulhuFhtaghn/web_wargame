@@ -158,6 +158,7 @@ export const scenarioToState = (s: ScenarioFile, seed = Date.now()): GameState =
   };
   const units = [...s.forces.flatMap((f) => f.units.map(place('players', f.id))), ...s.monsters.map(place('monsters', null))];
   return {
+    name: s.name,
     turn: 1,
     status: 'orders',
     map: scenarioMapToGameMap(s.map),

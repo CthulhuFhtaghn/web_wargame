@@ -17,7 +17,9 @@ Production: `npm run build && npm start`, then open http://localhost:8080 (the s
 
 Single-file offline build: `npm run build:offline -w client` produces `client/dist-offline/wargame.html`. The server (`BattleRoom`) runs right inside the browser tab, with the same client code. Handy for quick tests without installing anything.
 
-To play with two people, open the game in a second incognito tab or another browser: the second player takes the "Commander 2" seat.
+To play together, open the game in a second incognito tab or another browser. Each player commands one force of the scenario (River Bridgehead has two); a new player gets the first free force, and anyone can switch to a free force by clicking it in the top bar (on a phone: Battalions tab, Forces). Forces nobody has taken can be commanded by any player, so solo play works. Each force's counters have their own tint.
+
+**Load map** starts a new battle on a scenario file (`*.wgmap.json`) for everyone in the room; the server checks the file again. **New battle** restarts the current map.
 
 ## Architecture
 

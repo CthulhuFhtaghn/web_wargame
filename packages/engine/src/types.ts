@@ -66,6 +66,8 @@ export interface BattleVictory {
 }
 
 export interface GameState {
+  /** Scenario name, shown as the battle title. */
+  name: string;
   turn: number;
   status: 'orders' | 'won' | 'lost';
   map: GameMap;
@@ -88,6 +90,7 @@ export type TurnEvent =
 
 /** What one player is allowed to see. */
 export interface GameView {
+  name: string;
   turn: number;
   status: GameState['status'];
   side: Side;

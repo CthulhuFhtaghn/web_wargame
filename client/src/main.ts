@@ -1,5 +1,5 @@
 import {
-  UNIT_TYPES, canCommand, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
+  UNIT_TYPES, canCommand, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
   canAttack, hasAbility, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
   type BattleObjective,
@@ -58,6 +58,8 @@ function onServerMessage(m: ServerMessage) {
       mySlot = m.slot;
       break;
     case 'state':
+      // A new map (restart with another scenario): fit it to the screen again.
+      if (view && (view.map.width !== m.view.map.width || view.map.height !== m.view.map.height || view.name !== m.view.name)) centred = false;
       view = m.view;
       slots = m.slots;
       const newTurns = historyLoaded && m.history.length > history.length;
@@ -282,6 +284,14 @@ function polyline(hexes: Hex[], cls: string, marker?: string, shorten = false) {
   return `<polyline class="${cls}" points="${d}" ${marker ? `marker-end="url(#${marker})"` : ''}/>`;
 }
 
+// ---------- Forces: each player force gets its own tint of the players' counter colour ----------
+const FORCE_TINTS = ['#c9dcf5', '#cdebc6', '#f1e3a6', '#dccff4', '#bfe9e4', '#f4d2b5', '#e9c9e6', '#d9dde3'];
+const forceTint = (slotId: string | null) => {
+  const i = view?.slots.findIndex((s) => s.id === slotId) ?? -1;
+  return FORCE_TINTS[(i < 0 ? 0 : i) % FORCE_TINTS.length];
+};
+const forceDot = (slotId: string | null) => `<span class="force-dot" style="background:${forceTint(slotId)}"></span>`;
+
 function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0, at?: { x: number; y: number }, opacity = 1) {
   const t = unitType(u);
   const c = at ?? hexCenter(u.pos);
@@ -292,7 +302,7 @@ function counterSvg(u: Unit, isSel: boolean, targetable: boolean, offset = 0, at
   const cls = ['counter', u.side, isSel ? 'selected' : '', u.side === 'players' && !mine(u) ? 'locked' : ''].join(' ');
   let s = `<g class="${cls}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" opacity="${opacity.toFixed(2)}">`;
   if (targetable) s += '<circle class="targetable" r="28"/>';
-  s += '<rect class="body" x="-22" y="-18" width="44" height="34" rx="4"/>';
+  s += `<rect class="body" x="-22" y="-18" width="44" height="34" rx="4"${u.side === 'players' ? ` style="fill:${forceTint(u.owner)}"` : ''}/>`;
   s += `<g transform="translate(0,-6)">${symbolSvg(t.symbol)}</g>`;
   s += `<text class="lbl" y="11">${t.short}</text>`;
   s += `<rect x="-20" y="12.5" width="40" height="3" fill="#3a1d1d"/><rect x="-20" y="12.5" width="${(40 * hpFrac).toFixed(1)}" height="3" fill="${hpColor}"/>`;
@@ -815,7 +825,7 @@ function renderUnitList() {
       const o = view!.orders[u.id];
       const t = unitType(u);
       return `<div class="unit-row ${u.id === selectedId ? 'sel' : ''} ${mine(u) ? '' : 'locked'}" data-id="${u.id}">
-        <span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${t.hp}</span>
+        <span class="nm">${forceDot(u.owner)}${label(u.id)}</span><span class="muted">${u.hp}/${t.hp}</span>
         <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : 'defend'}</span></div>`;
     })
     .join('');
@@ -852,8 +862,14 @@ function renderTopbar() {
   const limit = view.victory.turnLimit ? ` / ${view.victory.turnLimit}` : '';
   $('turn').textContent = isMobile ? `Turn ${view.turn}${limit}` : `· turn ${view.turn}${limit}`;
   $('slots').innerHTML = slots
-    .map((s) => `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''}">${s.name}: ${s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>`)
+    .map((s) => {
+      const free = !s.player;
+      return `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''} ${free ? 'free' : ''}" ${free ? `data-force="${s.id}" title="Take this force"` : ''}>${forceDot(s.id)}${s.name}: ${s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>`;
+    })
     .join('');
+  document.title = `Wargame: ${view.name}`;
+  $('battle-name').textContent = view.name;
+  renderForces();
   const btn = $<HTMLButtonElement>('ready');
   btn.disabled = !mySlot || view.status !== 'orders';
   btn.textContent = myReady() ? (isMobile ? 'Waiting… (cancel)' : 'Waiting for others… (cancel)') : 'End orders';
@@ -872,6 +888,38 @@ function renderTopbar() {
     document.getElementById('result-close')!.addEventListener('click', () => { resultClosed = true; renderTopbar(); });
   }
 }
+
+/** Forces block in the Battalions tab (mobile, where the top bar has no room for the force chips). */
+function renderForces() {
+  $('forces').innerHTML = slots
+    .map((s) => `<div class="force-row ${s.id === mySlot ? 'me' : ''}">${forceDot(s.id)}<span class="nm">${s.name}</span>
+      <span class="muted">${s.id === mySlot ? 'you' : s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>
+      ${!s.player ? `<button data-force="${s.id}">Take</button>` : ''}</div>`)
+    .join('');
+}
+// Taking a free force: a chip in the top bar or a button in the Forces block.
+document.addEventListener('click', (e) => {
+  const el = (e.target as Element).closest<HTMLElement>('[data-force]');
+  if (el) link.send({ t: 'takeForce', force: el.dataset.force! });
+});
+
+// Load a scenario file (*.wgmap.json) and restart the battle on it. The server checks it again.
+$('load-map').addEventListener('click', () => $<HTMLInputElement>('map-file').click());
+$<HTMLInputElement>('map-file').addEventListener('change', async (e) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  let json: unknown;
+  try {
+    json = JSON.parse(await file.text());
+  } catch {
+    return toast(`${file.name}: not a JSON file`);
+  }
+  const res = validateScenario(json);
+  if (!res.ok) return toast(`${file.name}: ${res.errors.slice(0, 3).join('; ')}${res.errors.length > 3 ? ` (+${res.errors.length - 3} more)` : ''}`);
+  link.send({ t: 'restart', scenario: res.scenario });
+});
 
 $('ready').addEventListener('click', () => link.send({ t: 'ready', ready: !myReady() }));
 // Two-click confirmation (browser confirm() is blocked in some embeds).

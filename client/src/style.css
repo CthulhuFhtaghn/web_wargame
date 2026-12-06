@@ -200,3 +200,13 @@ body.mobile .st-row select { padding: 7px 6px; }
 .obj-note { margin-bottom: 6px; }
 .obj-note.obj-hold { color: var(--gold); } .obj-note.obj-protect { color: #7fc4ff; }
 #overlay .reason { margin: -4px 0 12px; color: var(--muted); }
+
+/* Forces */
+.force-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; border: 1px solid #0b0d10; vertical-align: 0; }
+.chip.free { cursor: pointer; } .chip.free:hover { border-color: var(--muted); color: var(--text); }
+#forces-block { margin-bottom: 14px; }
+body:not(.mobile) #forces-block { display: none; }
+.force-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.force-row .nm { flex: 1; }
+.force-row.me .nm { font-weight: 600; }
+.force-row button { padding: 4px 12px; }

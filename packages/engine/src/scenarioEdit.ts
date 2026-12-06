@@ -1,0 +1,237 @@
+// Editing operations on a scenario file, used by the map editor. They change the scenario in place
+// (the editor keeps undo snapshots) and return what happened, or an error text to show.
+import { STACK_LIMIT, UNIT_TYPES, type Terrain } from './data.ts';
+import { hexKey, neighbors } from './hex.ts';
+import {
+  SCENARIO_FORMAT, SCENARIO_VERSION, TERRAIN_CHAR, TERRAIN_CHARS, cellToHex, edgeRefToKey, hexToCell,
+  type Cell, type EdgeRef, type Objective, type ScenarioFile, type ScenarioUnit,
+} from './scenarioFile.ts';
+
+/** Where a unit lives in the file: a player force (by id) or the monsters list. */
+export type UnitOwner = { force: string } | 'monsters';
+export interface UnitRef { owner: UnitOwner; index: number }
+
+export const newScenario = (width: number, height: number, terrain: Terrain = 'plain'): ScenarioFile => ({
+  format: SCENARIO_FORMAT,
+  version: SCENARIO_VERSION,
+  name: 'New map',
+  map: { width, height, terrain: Array.from({ length: height }, () => TERRAIN_CHAR[terrain].repeat(width)), rivers: [], bridges: [] },
+  forces: [{ id: 'force1', name: 'Force 1', units: [] }],
+  monsters: [],
+});
+
+const cellKey = (c: Cell) => `${c[0]},${c[1]}`;
+const sameCell = (a: Cell, b: Cell) => a[0] === b[0] && a[1] === b[1];
+export const cellOnMap = (s: ScenarioFile, [col, row]: Cell) => col >= 0 && row >= 0 && col < s.map.width && row < s.map.height;
+export const terrainOf = (s: ScenarioFile, [col, row]: Cell): Terrain => TERRAIN_CHARS[s.map.terrain[row][col]];
+
+// ---------- Terrain ----------
+
+/** Paint one hex. Returns true if it changed. */
+export const paintTerrain = (s: ScenarioFile, c: Cell, t: Terrain): boolean => {
+  if (!cellOnMap(s, c) || terrainOf(s, c) === t) return false;
+  const [col, row] = c;
+  const line = s.map.terrain[row];
+  s.map.terrain[row] = line.slice(0, col) + TERRAIN_CHAR[t] + line.slice(col + 1);
+  return true;
+};
+
+/** The hex and its six neighbours (brush size 3), clipped to the map. */
+export const brushCells = (s: ScenarioFile, c: Cell, size: 1 | 3): Cell[] =>
+  size === 1 ? [c] : [c, ...neighbors(cellToHex(c)).map(hexToCell)].filter((x) => cellOnMap(s, x));
+
+/** Flood-fill the connected area of the same terrain. Returns the number of hexes changed. */
+export const fillTerrain = (s: ScenarioFile, start: Cell, t: Terrain): number => {
+  if (!cellOnMap(s, start)) return 0;
+  const from = terrainOf(s, start);
+  if (from === t) return 0;
+  const seen = new Set([cellKey(start)]);
+  const queue: Cell[] = [start];
+  let n = 0;
+  while (queue.length) {
+    const c = queue.pop()!;
+    paintTerrain(s, c, t);
+    n++;
+    for (const nb of neighbors(cellToHex(c)).map(hexToCell)) {
+      if (!cellOnMap(s, nb) || seen.has(cellKey(nb)) || terrainOf(s, nb) !== from) continue;
+      seen.add(cellKey(nb));
+      queue.push(nb);
+    }
+  }
+  return n;
+};
+
+// ---------- Rivers and bridges ----------
+
+const hasEdge = (list: EdgeRef[], e: EdgeRef) => list.some((x) => edgeRefToKey(x) === edgeRefToKey(e));
+export const hasRiver = (s: ScenarioFile, e: EdgeRef) => hasEdge(s.map.rivers, e);
+export const hasBridge = (s: ScenarioFile, e: EdgeRef) => hasEdge(s.map.bridges, e);
+
+/** Put a river on the edge or take it away (a bridge on it goes too). Returns true if it changed. */
+export const setRiver = (s: ScenarioFile, e: EdgeRef, on: boolean): boolean => {
+  if (hasRiver(s, e) === on) return false;
+  const k = edgeRefToKey(e);
+  if (on) s.map.rivers.push(e);
+  else {
+    s.map.rivers = s.map.rivers.filter((x) => edgeRefToKey(x) !== k);
+    s.map.bridges = s.map.bridges.filter((x) => edgeRefToKey(x) !== k);
+  }
+  return true;
+};
+
+/** Toggle a bridge; only on a river edge. Returns an error text or null. */
+export const toggleBridge = (s: ScenarioFile, e: EdgeRef): string | null => {
+  const k = edgeRefToKey(e);
+  if (hasBridge(s, e)) s.map.bridges = s.map.bridges.filter((x) => edgeRefToKey(x) !== k);
+  else if (!hasRiver(s, e)) return 'A bridge can only cross a river';
+  else s.map.bridges.push(e);
+  return null;
+};
+
+// ---------- Units ----------
+
+const unitList = (s: ScenarioFile, owner: UnitOwner): ScenarioUnit[] | undefined =>
+  owner === 'monsters' ? s.monsters : s.forces.find((f) => f.id === owner.force)?.units;
+
+export const unitAt = (s: ScenarioFile, ref: UnitRef) => unitList(s, ref.owner)?.[ref.index];
+
+/** All units in a hex, players first. */
+export const unitsIn = (s: ScenarioFile, c: Cell): (UnitRef & { unit: ScenarioUnit })[] => [
+  ...s.forces.flatMap((f) => f.units.map((unit, index) => ({ owner: { force: f.id } as UnitOwner, index, unit }))),
+  ...s.monsters.map((unit, index) => ({ owner: 'monsters' as UnitOwner, index, unit })),
+].filter((x) => sameCell(x.unit.at, c));
+
+/** Can a unit of this side go into the hex (terrain, stack limit, no enemies)? Error text or null. */
+export const canPlace = (s: ScenarioFile, c: Cell, side: 'players' | 'monsters', ignore?: UnitRef): string | null => {
+  if (!cellOnMap(s, c)) return 'Off the map';
+  const t = terrainOf(s, c);
+  if (STACK_LIMIT[t] === 0) return `Units can't stand on ${t}`;
+  const here = unitsIn(s, c).filter((x) => !(ignore && x.index === ignore.index && JSON.stringify(x.owner) === JSON.stringify(ignore.owner)));
+  const isPlayers = (o: UnitOwner) => o !== 'monsters';
+  if (here.some((x) => isPlayers(x.owner) !== (side === 'players'))) return 'Players and monsters cannot share a hex';
+  if (here.length >= STACK_LIMIT[t]) return `This hex is full: ${t} holds ${STACK_LIMIT[t]}`;
+  return null;
+};
+
+/** Place a new unit. Error text or null. */
+export const placeUnit = (s: ScenarioFile, owner: UnitOwner, type: string, c: Cell): string | null => {
+  const ut = UNIT_TYPES[type];
+  const list = unitList(s, owner);
+  if (!ut || !list) return 'Unknown unit or force';
+  const side = owner === 'monsters' ? 'monsters' : 'players';
+  if (ut.side !== side) return `${ut.name} belongs to the ${ut.side}`;
+  const err = canPlace(s, c, side);
+  if (err) return err;
+  list.push({ type, at: [c[0], c[1]] });
+  return null;
+};
+
+export const removeUnit = (s: ScenarioFile, ref: UnitRef): boolean => {
+  const list = unitList(s, ref.owner);
+  if (!list?.[ref.index]) return false;
+  list.splice(ref.index, 1);
+  return true;
+};
+
+/** Move a unit to another hex. Error text or null. */
+export const moveUnit = (s: ScenarioFile, ref: UnitRef, c: Cell): string | null => {
+  const u = unitAt(s, ref);
+  if (!u) return 'No such unit';
+  if (sameCell(u.at, c)) return null;
+  const err = canPlace(s, c, ref.owner === 'monsters' ? 'monsters' : 'players', ref);
+  if (err) return err;
+  u.at = [c[0], c[1]];
+  return null;
+};
+
+/** Give a player unit to another force. Returns the new ref. */
+export const changeForce = (s: ScenarioFile, ref: UnitRef, force: string): UnitRef | null => {
+  if (ref.owner === 'monsters') return null;
+  const to = s.forces.find((f) => f.id === force);
+  const u = unitAt(s, ref);
+  if (!to || !u) return null;
+  removeUnit(s, ref);
+  to.units.push(u);
+  return { owner: { force }, index: to.units.length - 1 };
+};
+
+// ---------- Forces ----------
+
+export const addForce = (s: ScenarioFile): string => {
+  let n = s.forces.length + 1;
+  while (s.forces.some((f) => f.id === `force${n}`)) n++;
+  s.forces.push({ id: `force${n}`, name: `Force ${n}`, units: [] });
+  return `force${n}`;
+};
+
+/** Delete a force; its units are deleted too, or moved to another force. */
+export const removeForce = (s: ScenarioFile, id: string, moveTo?: string) => {
+  const f = s.forces.find((x) => x.id === id);
+  if (!f) return;
+  const to = moveTo && s.forces.find((x) => x.id === moveTo && x.id !== id);
+  if (to) to.units.push(...f.units);
+  s.forces = s.forces.filter((x) => x !== f);
+};
+
+// ---------- Objectives ----------
+
+export const objectiveTemplates: Record<Objective['kind'], Objective> = {
+  destroyAll: { kind: 'destroyAll' },
+  hold: { kind: 'hold', name: 'Objective', hexes: [] },
+  protect: { kind: 'protect', name: 'Objective', hexes: [] },
+  survive: { kind: 'survive', minUnits: 1 },
+};
+
+export const addObjective = (s: ScenarioFile, kind: Objective['kind']): number => {
+  s.victory ??= { objectives: [] };
+  const o = structuredClone(objectiveTemplates[kind]);
+  if ('name' in o && o.name) o.name = `Objective ${s.victory.objectives.length + 1}`;
+  s.victory.objectives.push(o);
+  if (kind === 'survive' && !s.victory.turnLimit) s.victory.turnLimit = 10;
+  return s.victory.objectives.length - 1;
+};
+
+/** Add the hex to a hold/protect objective, or take it out. Returns true if it changed. */
+export const toggleObjectiveHex = (s: ScenarioFile, index: number, c: Cell): boolean => {
+  const o = s.victory?.objectives[index];
+  if (!o || (o.kind !== 'hold' && o.kind !== 'protect') || !cellOnMap(s, c)) return false;
+  const i = o.hexes.findIndex((h) => sameCell(h, c));
+  if (i >= 0) o.hexes.splice(i, 1);
+  else o.hexes.push([c[0], c[1]]);
+  if (o.kind === 'hold' && o.count !== undefined && o.count > o.hexes.length) o.count = o.hexes.length || undefined;
+  return true;
+};
+
+// ---------- Map size ----------
+
+/**
+ * Resize the map; hexes are added or cut on the east and south sides. New hexes get `fill`.
+ * Units, rivers, bridges and objective hexes that fall off the map are removed.
+ * Returns how many units were removed.
+ */
+export const resizeMap = (s: ScenarioFile, width: number, height: number, fill: Terrain = 'plain'): number => {
+  const ch = TERRAIN_CHAR[fill];
+  const rows = s.map.terrain.slice(0, height).map((r) => (r + ch.repeat(Math.max(0, width - r.length))).slice(0, width));
+  while (rows.length < height) rows.push(ch.repeat(width));
+  s.map.terrain = rows;
+  s.map.width = width;
+  s.map.height = height;
+  const inside = (c: Cell) => cellOnMap(s, c);
+  const edgeInside = (e: EdgeRef) => {
+    const [a, b] = edgeRefToKey(e).split('|');
+    const cells = [a, b].map((k) => { const [q, r] = k.split(',').map(Number); return hexToCell({ q, r }); });
+    return cells.every(inside);
+  };
+  s.map.rivers = s.map.rivers.filter(edgeInside);
+  s.map.bridges = s.map.bridges.filter(edgeInside);
+  let removed = 0;
+  for (const f of s.forces) { const before = f.units.length; f.units = f.units.filter((u) => inside(u.at)); removed += before - f.units.length; }
+  const before = s.monsters.length;
+  s.monsters = s.monsters.filter((u) => inside(u.at));
+  removed += before - s.monsters.length;
+  for (const o of s.victory?.objectives ?? []) if (o.kind === 'hold' || o.kind === 'protect') o.hexes = o.hexes.filter(inside);
+  return removed;
+};
+
+/** Hex keys of a list of cells (for drawing). */
+export const cellKeys = (cells: Cell[]) => cells.map((c) => hexKey(cellToHex(c)));

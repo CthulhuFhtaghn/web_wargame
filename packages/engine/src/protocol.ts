@@ -1,5 +1,6 @@
 // Messages between client and server (JSON over WebSocket).
 import type { GameView, Order, Stance, TurnEvent, Unit } from './types.ts';
+import type { ScenarioFile } from './scenarioFile.ts';
 
 export type ClientMessage =
   /** token: remembered by the client so a reconnecting player gets the same slot back. */
@@ -7,7 +8,10 @@ export type ClientMessage =
   | { t: 'order'; unitId: string; order: Order | null }
   | { t: 'stance'; unitId: string; stance: Stance }
   | { t: 'ready'; ready: boolean }
-  | { t: 'restart' };
+  /** Take a free force (one player = one force), or null to step out and watch. */
+  | { t: 'takeForce'; force: string | null }
+  /** Start again; with a scenario, on that map (the server validates it). */
+  | { t: 'restart'; scenario?: ScenarioFile };
 
 export interface SlotStatus {
   id: string;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createDemoBattle, expectedDamage, hexDistance, hexKey, planMonsterOrders, reachableHexes, resolveTurn,
   validateOrder, viewFor, pathTo, hasLineOfSight, edgeKey, stepCost, visibleHexes, WEAPONS, hitChance, saveChance, damagePerHit,
-  type GameState, type Unit,
+  toBattleVictory, type GameState, type Unit,
 } from '../src/index.ts';
 
 const unit = (id: string, type: string, side: Unit['side'], q: number, r: number, hp = 99): Unit => ({
@@ -16,6 +16,7 @@ const openBattle = (units: Unit[]): GameState => {
   s.map.rivers = [];
   s.map.bridges = [];
   s.units = units.map((u) => ({ ...u, hp: u.hp === 99 ? ({ infantry: 10, crawlers: 12, hermitTank: 12, antiTank: 6, artillery: 6, recon: 6, mediumTanks: 8 } as Record<string, number>)[u.type] : u.hp }));
+  s.victory = toBattleVictory(undefined, s.units);
   return s;
 };
 

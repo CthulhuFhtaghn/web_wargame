@@ -44,10 +44,34 @@ export interface PlayerSlot {
   name: string;
 }
 
+export type ObjectiveStatus = 'pending' | 'met' | 'failed';
+
+/** A scenario objective during a battle (axial hexes), with its current status. See victory.ts. */
+export type BattleObjective = { name?: string; status: ObjectiveStatus } & (
+  | { kind: 'destroyAll' }
+  | { kind: 'hold'; hexes: Hex[]; count: number; atEnd: boolean }
+  | { kind: 'protect'; hexes: Hex[] }
+  | { kind: 'survive'; minUnits?: number; minHpPercent?: number }
+);
+
+export interface BattleVictory {
+  /** Number of turns; when they are played without a win, the players lose. */
+  turnLimit?: number;
+  /** The players win when all are met. */
+  objectives: BattleObjective[];
+  /** Players' total HP at the start, for "survive" with minHpPercent. */
+  startHp: number;
+  /** Why the battle ended, shown on the result banner. */
+  reason?: string;
+}
+
 export interface GameState {
+  /** Scenario name, shown as the battle title. */
+  name: string;
   turn: number;
   status: 'orders' | 'won' | 'lost';
   map: GameMap;
+  victory: BattleVictory;
   units: Unit[];
   slots: PlayerSlot[];
   /** Orders for the current turn, by unit id. */
@@ -66,10 +90,13 @@ export type TurnEvent =
 
 /** What one player is allowed to see. */
 export interface GameView {
+  name: string;
   turn: number;
   status: GameState['status'];
   side: Side;
   map: GameMap;
+  /** Objectives are public: both sides know what the battle is about. */
+  victory: BattleVictory;
   /** Own side units plus enemy units currently in sight. */
   units: Unit[];
   /** Hex keys currently visible to the side. */

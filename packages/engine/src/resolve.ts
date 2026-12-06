@@ -4,6 +4,7 @@ import {
   damagePerHit, firesBackAt, hasAbility, hasLineOfFire, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
+import { updateVictory } from './victory.ts';
 
 /**
  * Resolves one simultaneous turn (WEGO): all orders in `state.orders` are executed together.
@@ -216,8 +217,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   state.orders = {};
   state.turn += 1;
   state.rngState = rng.state();
-  if (!state.units.some((u) => u.side === 'monsters')) state.status = 'won';
-  else if (!state.units.some((u) => u.side === 'players')) state.status = 'lost';
+  updateVictory(state);
   return { state, events };
 
   /** Best adjacent hex to fall back to: farther from every enemy, enterable, not full. Ignores ZOC. */

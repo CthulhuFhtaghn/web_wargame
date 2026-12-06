@@ -18,7 +18,7 @@ export const viewFor = (state: GameState, side: Side): GameView => {
   const orders = Object.fromEntries(
     Object.entries(state.orders).filter(([id]) => state.units.find((u) => u.id === id)?.side === side),
   );
-  return { turn: state.turn, status: state.status, side, map: state.map, units, visible: [...visible], orders, slots: state.slots };
+  return { name: state.name, turn: state.turn, status: state.status, side, map: state.map, victory: state.victory, units, visible: [...visible], orders, slots: state.slots };
 };
 
 /** Build the record of a resolved turn for one side. */

@@ -1,7 +1,10 @@
 import {
-  canCommand, createDemoBattle, normalizeStance, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
+  canCommand, normalizeStance, scenarioToState, validateScenario, RIVER_BRIDGEHEAD, type ScenarioFile, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
   type ClientMessage, type GameState, type Order, type Stance, type ServerMessage, type SlotStatus, type TurnRecord,
 } from '@wargame/engine';
+
+/** Safety cap for maps sent by clients (hexes). Not a game rule: maps of any size are allowed below it. */
+export const MAX_MAP_HEXES = Number(globalThis.process?.env?.MAX_MAP_HEXES ?? 20000);
 
 export interface Connection {
   send(msg: ServerMessage): void;
@@ -19,13 +22,18 @@ interface Player {
  * and receive their filtered view. When every connected commander is ready, the turn resolves.
  */
 export class BattleRoom {
-  private state: GameState = createDemoBattle();
+  private state: GameState;
   private players: Player[] = [];
   private ready = new Set<string>();
   /** Slot each token held last, so a reconnecting player gets it back. */
   private lastSlot = new Map<string, string>();
   /** Resolved turns as the players' side saw them (for replays and unit histories). */
   private history: TurnRecord[] = [];
+
+  /** The scenario this room plays; "New battle" restarts it. */
+  constructor(private scenario: ScenarioFile = RIVER_BRIDGEHEAD) {
+    this.state = scenarioToState(scenario);
+  }
 
   connect(conn: Connection) {
     return {
@@ -48,7 +56,8 @@ export class BattleRoom {
       case 'order': return this.setOrder(player, msg.unitId, msg.order);
       case 'stance': return this.setStance(player, msg.unitId, msg.stance);
       case 'ready': return this.setReady(player, msg.ready);
-      case 'restart': return this.restart();
+      case 'takeForce': return this.takeForce(player, msg.force);
+      case 'restart': return this.restart(player, msg.scenario);
     }
   }
 
@@ -62,6 +71,21 @@ export class BattleRoom {
     if (slot) this.lastSlot.set(token, slot);
     this.players.push({ conn, token, name: String(name || 'Player').slice(0, 32), slot });
     conn.send({ t: 'welcome', slot });
+    this.broadcast();
+  }
+
+  /** Switch to a free force, or step out (null) and watch. */
+  private takeForce(player: Player, force: string | null) {
+    if (force !== null) {
+      if (!this.state.slots.some((s) => s.id === force)) return player.conn.send({ t: 'error', message: 'No such force' });
+      if (this.players.some((p) => p !== player && p.slot === force)) return player.conn.send({ t: 'error', message: 'This force is taken' });
+    }
+    if (player.slot) this.ready.delete(player.slot);
+    player.slot = force;
+    if (force) this.lastSlot.set(player.token, force);
+    else this.lastSlot.delete(player.token);
+    player.conn.send({ t: 'welcome', slot: force });
+    this.maybeResolve();
     this.broadcast();
   }
 
@@ -130,10 +154,25 @@ export class BattleRoom {
     this.ready.clear();
   }
 
-  private restart() {
-    this.state = createDemoBattle();
+  private restart(player: Player, scenario: unknown) {
+    if (scenario !== undefined) {
+      // Never trust the client: check the file again here.
+      const res = validateScenario(scenario, { maxHexes: MAX_MAP_HEXES });
+      if (!res.ok) return player.conn.send({ t: 'error', message: `Map rejected: ${res.errors.slice(0, 3).join('; ')}` });
+      this.scenario = res.scenario;
+    }
+    this.state = scenarioToState(this.scenario);
     this.ready.clear();
     this.history = [];
+    this.lastSlot.clear();
+    // Forces may differ on a new map: players keep a force with the same id, the rest take free ones in order.
+    const ids = new Set(this.state.slots.map((s) => s.id));
+    for (const p of this.players) if (p.slot && !ids.has(p.slot)) p.slot = null;
+    for (const p of this.players) {
+      if (!p.slot) p.slot = this.state.slots.find((s) => !this.players.some((x) => x.slot === s.id))?.id ?? null;
+      if (p.slot) this.lastSlot.set(p.token, p.slot);
+      p.conn.send({ t: 'welcome', slot: p.slot });
+    }
     this.broadcast();
   }
 

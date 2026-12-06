@@ -2,7 +2,7 @@
   "format": "wargame-scenario",
   "version": 1,
   "name": "River Bridgehead",
-  "description": "Hold the west bank of the river and destroy the monsters coming from the east. Two bridges cross the river.",
+  "description": "Monsters are coming from the east to the field hospital on the west bank. Destroy them within 15 turns and keep them out of the hospital. Two bridges cross the river.",
   "map": {
     "width": 16,
     "height": 12,
@@ -83,5 +83,12 @@
     { "type": "carapaceCrawlers", "at": [13, 7] },
     { "type": "hermitTank", "at": [14, 6] },
     { "type": "crawlers", "at": [3, 2] }
-  ]
+  ],
+  "victory": {
+    "turnLimit": 15,
+    "objectives": [
+      { "kind": "destroyAll" },
+      { "kind": "protect", "name": "Field hospital", "hexes": [[1, 7]] }
+    ]
+  }
 }

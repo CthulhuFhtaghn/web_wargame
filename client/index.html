@@ -8,11 +8,14 @@
   </head>
   <body>
     <header id="topbar">
-      <div class="title"><span class="long-title">River Bridgehead</span> <span id="turn"></span></div>
+      <div class="title"><span class="long-title" id="battle-name">River Bridgehead</span> <span id="turn"></span></div>
       <div id="slots"></div>
       <div class="spacer"></div>
       <span id="conn" class="conn">connecting…</span>
       <button id="replay-btn" class="ghost" hidden title="Watch last turn again. Orders you already gave are kept.">⟲ <span class="long">Replay last turn</span></button>
+      <button id="to-editor" class="ghost" title="Open the map editor">Editor</button>
+      <button id="back-editor" class="ghost" hidden title="Back to the map editor">← <span class="long">Back to</span> editor</button>
+      <button id="load-map" class="ghost" title="Start a battle on a map file (*.wgmap.json)">Load <span class="long">map</span></button><input type="file" id="map-file" accept=".json,application/json" hidden />
       <button id="restart" class="ghost" title="Restart the battle">New battle</button>
       <button id="ready" class="primary">End orders</button>
     </header>
@@ -22,11 +25,11 @@
       <aside id="side">
         <nav id="sheet-tabs"><button data-tab="unit">Selected</button><button data-tab="list">Battalions</button><button data-tab="log">Log</button></nav>
         <div id="unit-panel" class="panel" data-tab="unit"></div>
-        <div class="panel" data-tab="list"><h3>Your battalions</h3><div id="unit-list"></div></div>
+        <div class="panel" data-tab="list"><div id="forces-block"><h3>Forces</h3><div id="forces"></div></div><h3>Objectives</h3><div id="objectives"></div><h3>Your battalions</h3><div id="unit-list"></div></div>
         <div class="panel" data-tab="log"><h3 class="log-h">Last turn log</h3><div id="log"></div></div>
       </aside>
     </main>
     <div id="overlay" hidden></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>

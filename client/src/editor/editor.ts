@@ -1,0 +1,618 @@
+// Map editor: paint terrain, draw rivers and bridges on hex edges, place units of every force,
+// mark objectives, save and open scenario files, and start a test battle. Plan: docs/map-editor-plan.md.
+import {
+  RIVER_BRIDGEHEAD, STACK_LIMIT, UNIT_TYPES, addForce, addObjective, brushCells, cellToHex, changeForce, edgeKey,
+  edgeKeyToRef, fillTerrain, hasRiver, hexKey, hexToCell, moveUnit, newScenario, paintTerrain, parseHexKey, placeUnit, removeForce,
+  removeUnit, resizeMap, scenarioMapToGameMap, setRiver, terrainOf, toBattleVictory, toggleBridge, toggleObjectiveHex, unitAt,
+  unitsIn, validateScenario, describeObjective,
+  type Cell, type EdgeRef, type Objective, type ScenarioFile, type Terrain, type Unit, type UnitOwner, type UnitRef,
+} from '@wargame/engine';
+import { edgeAtPixel, edgeSegment, hexCorners, mapPixelSize, pixelToHex, symbolSvg } from '../map/hexdraw.ts';
+import { counterSvg, forceTint, hitAreasSvg, objectivesSvg, riversSvg, stackSvg, terrainSvg } from '../map/render.ts';
+import { MapViewport } from '../map/viewport.ts';
+import './editor.css';
+
+type Tool = 'terrain' | 'fill' | 'river' | 'bridge' | 'unit' | 'erase' | 'objective' | 'select' | 'pan';
+
+const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = [
+  { id: 'terrain', name: 'Terrain', hint: 'Paint hexes: click or drag.' },
+  { id: 'fill', name: 'Fill', hint: 'Fill the connected area of the same terrain.' },
+  { id: 'river', name: 'River', hint: 'Click near a hex side to add or remove a river; drag along the sides to draw one.' },
+  { id: 'bridge', name: 'Bridge', hint: 'Click a river to add or remove a bridge.' },
+  { id: 'unit', name: 'Units', hint: 'Click a hex to place the chosen unit.' },
+  { id: 'erase', name: 'Erase', hint: 'Click or drag over units to delete them.' },
+  { id: 'objective', name: 'Objective', hint: 'Click hexes to add them to the chosen objective, or take them out.' },
+  { id: 'select', name: 'Select', hint: 'Click a hex to see and edit it; drag a unit to move it.' },
+  { id: 'pan', name: 'Hand', hint: 'Drag to move the map.', mobileOnly: true },
+];
+const TERRAINS: { id: Terrain; name: string }[] = [
+  { id: 'plain', name: 'Plain' }, { id: 'forest', name: 'Forest' }, { id: 'hills', name: 'Hills' }, { id: 'water', name: 'Water' },
+];
+const DRAFT_KEY = 'wg-editor-draft';
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage may be unavailable */ } },
+};
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const ownerKey = (o: UnitOwner) => (o === 'monsters' ? 'monsters' : o.force);
+const ownerOf = (key: string): UnitOwner => (key === 'monsters' ? 'monsters' : { force: key });
+const sameRef = (a: UnitRef | null, b: UnitRef | null) => !!a && !!b && a.index === b.index && ownerKey(a.owner) === ownerKey(b.owner);
+
+export function startEditor(battleHtml: string, startBattle: () => void) {
+  document.title = 'Wargame: map editor';
+  document.body.innerHTML = `
+    <header id="topbar">
+      <div class="title">Map editor<span class="long-title" id="ed-title"></span></div>
+      <div class="spacer"></div>
+      <button id="ed-undo" title="Undo (Ctrl+Z)">↶ <span class="long">Undo</span></button>
+      <button id="ed-redo" title="Redo (Ctrl+Shift+Z)">↷ <span class="long">Redo</span></button>
+      <button id="ed-exit" class="ghost" title="Back to the battle">Battle</button>
+      <button id="ed-test" class="primary" title="Play this map here, in this tab">Test <span class="long">battle</span></button>
+    </header>
+    <main>
+      <section id="map-wrap"><svg id="map"></svg><div id="toast"></div><div id="hint"></div></section>
+      <aside id="side">
+        <nav id="sheet-tabs"><button data-tab="tools">Tools</button><button data-tab="map">Map</button><button data-tab="file">File</button></nav>
+        <div class="panel" data-tab="tools"><div id="ed-tools"></div><div id="ed-options"></div></div>
+        <div class="panel" data-tab="map" id="ed-map"></div>
+        <div class="panel" data-tab="file" id="ed-file"></div>
+      </aside>
+    </main>`;
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  // Page-wide listeners are dropped when a test battle replaces the editor in this page.
+  const life = new AbortController();
+  const signal = life.signal;
+  const svg = $('map') as unknown as SVGSVGElement;
+
+  // ---------- State ----------
+  const loadDraft = (): ScenarioFile => {
+    const raw = store.get(DRAFT_KEY);
+    if (raw) {
+      try { return JSON.parse(raw); } catch { /* broken draft: start from the built-in map */ }
+    }
+    return structuredClone(RIVER_BRIDGEHEAD);
+  };
+  let doc: ScenarioFile = loadDraft();
+  let tool: Tool = 'terrain';
+  let terrain: Terrain = 'forest';
+  let brush: 1 | 3 = 1;
+  let placeOwner = doc.forces[0]?.id ?? 'monsters';
+  let placeType = 'infantry';
+  let activeObjective = (doc.victory?.objectives ?? []).findIndex((o) => o.kind === 'hold' || o.kind === 'protect');
+  let selectedCell: Cell | null = null;
+  let selectedUnit: UnitRef | null = null;
+  let hoverEdge: string | null = null;
+  const undo: string[] = [];
+  const redo: string[] = [];
+
+  /** Record an undo step (the state before a change) and save the draft. */
+  const commit = (before: string) => {
+    if (before === JSON.stringify(doc)) return;
+    undo.push(before);
+    if (undo.length > 100) undo.shift();
+    redo.length = 0;
+    changed();
+  };
+  /** One change done right away (not a stroke). */
+  const change = (fn: () => void) => {
+    const before = JSON.stringify(doc);
+    fn();
+    commit(before);
+  };
+  const changed = () => {
+    store.set(DRAFT_KEY, JSON.stringify(doc));
+    if (!doc.forces.some((f) => f.id === placeOwner)) placeOwner = doc.forces[0]?.id ?? 'monsters';
+    if (selectedUnit && !unitAt(doc, selectedUnit)) selectedUnit = null;
+    render();
+  };
+  const restore = (from: string[], to: string[]) => {
+    const prev = from.pop();
+    if (!prev) return;
+    to.push(JSON.stringify(doc));
+    doc = JSON.parse(prev);
+    selectedUnit = null;
+    vp.refit();
+    changed();
+  };
+
+  // ---------- Device type and the mobile bottom sheet (same rules as the battle screen) ----------
+  const uiParam = new URLSearchParams(location.search).get('ui');
+  const detectMobile = () =>
+    uiParam === 'mobile' || (uiParam !== 'desktop' && (matchMedia('(pointer: coarse) and (hover: none)').matches || innerWidth < 760));
+  let isMobile = detectMobile();
+  document.body.classList.toggle('mobile', isMobile);
+  addEventListener('resize', () => {
+    const m = detectMobile();
+    if (m === isMobile) return;
+    isMobile = m;
+    document.body.classList.toggle('mobile', m);
+    if (!m && tool === 'pan') tool = 'terrain';
+    vp.refit();
+    render();
+  }, { signal });
+  let sheetTab = 'tools';
+  let sheetOpen = true;
+  const applySheet = () => {
+    document.querySelectorAll<HTMLElement>('#side [data-tab]').forEach((el) => {
+      const on = el.dataset.tab === sheetTab;
+      if (el.tagName === 'BUTTON') el.classList.toggle('active', on && sheetOpen);
+      else el.classList.toggle('tab-on', on && sheetOpen);
+    });
+  };
+  $('sheet-tabs').addEventListener('click', (e) => {
+    const b = (e.target as Element).closest<HTMLElement>('button[data-tab]');
+    if (!b) return;
+    sheetOpen = !(sheetOpen && sheetTab === b.dataset.tab);
+    sheetTab = b.dataset.tab!;
+    applySheet();
+  });
+  const showTab = (tab: string) => { sheetTab = tab; sheetOpen = true; applySheet(); };
+
+  let toastTimer = 0;
+  const toast = (text: string) => {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => t.classList.remove('show'), 2600);
+  };
+
+  // ---------- Map: pointer → hex / edge ----------
+  const toMapPixel = (x: number, y: number) => {
+    const r = svg.getBoundingClientRect();
+    return { px: (x - r.left) / vp.zoom, py: (y - r.top) / vp.zoom };
+  };
+  const cellOf = (hex: string | null): Cell | null => (hex ? hexToCell(parseHexKey(hex)) : null);
+  /** River edge under a screen point, if both of its hexes are on the map. */
+  const edgeAt = (x: number, y: number): EdgeRef | null => {
+    const { px, py } = toMapPixel(x, y);
+    const [a, b] = edgeAtPixel(px, py);
+    const ca = hexToCell(a), cb = hexToCell(b);
+    const inside = (c: Cell) => c[0] >= 0 && c[1] >= 0 && c[0] < doc.map.width && c[1] < doc.map.height;
+    return inside(ca) && inside(cb) ? edgeKeyToRef(edgeKey(a, b)) : null;
+  };
+  const cellAt = (x: number, y: number): Cell | null => {
+    const { px, py } = toMapPixel(x, y);
+    const c = hexToCell(pixelToHex(px, py));
+    return c[0] >= 0 && c[1] >= 0 && c[0] < doc.map.width && c[1] < doc.map.height ? c : null;
+  };
+
+  // ---------- Strokes: one press-drag-release is one undo step ----------
+  let stroke: { before: string; last: string; mode: boolean; grab: UnitRef | null; cell: Cell | null } | null = null;
+  let lastStrokeEnd = 0;
+  const topUnit = (c: Cell) => unitsIn(doc, c).pop() ?? null;
+
+  const applyAt = (phase: 'start' | 'move', x: number, y: number) => {
+    if (!stroke) return;
+    if (tool === 'river' || tool === 'bridge') {
+      const e = edgeAt(x, y);
+      if (!e || e.join() === stroke.last) return;
+      stroke.last = e.join();
+      if (tool === 'bridge') {
+        if (phase === 'start') { const err = toggleBridge(doc, e); if (err) toast(err); }
+      } else {
+        if (phase === 'start') stroke.mode = !hasRiver(doc, e);
+        setRiver(doc, e, stroke.mode);
+      }
+      return renderMap();
+    }
+    const c = cellAt(x, y);
+    if (!c || c.join() === stroke.last) return;
+    stroke.last = c.join();
+    stroke.cell = c;
+    switch (tool) {
+      case 'terrain':
+        for (const b of brushCells(doc, c, brush)) paintTerrain(doc, b, terrain);
+        break;
+      case 'fill':
+        if (phase === 'start') fillTerrain(doc, c, terrain);
+        break;
+      case 'unit':
+        if (phase === 'start') {
+          const err = placeUnit(doc, ownerOf(placeOwner), placeType, c);
+          if (err) toast(err);
+        }
+        break;
+      case 'erase': {
+        const u = topUnit(c);
+        if (u) removeUnit(doc, u);
+        break;
+      }
+      case 'objective': {
+        if (phase === 'start') {
+          const o = doc.victory?.objectives[activeObjective];
+          if (!o || (o.kind !== 'hold' && o.kind !== 'protect')) activeObjective = addObjective(doc, 'hold');
+          stroke.mode = !objectiveHas(activeObjective, c);
+        }
+        if (objectiveHas(activeObjective, c) !== stroke.mode) toggleObjectiveHex(doc, activeObjective, c);
+        break;
+      }
+      case 'select':
+        if (phase === 'start') {
+          selectedCell = c;
+          stroke.grab = topUnit(c);
+          selectedUnit = stroke.grab;
+          if (isMobile) showTab('tools');
+        }
+        break;
+    }
+    renderMap();
+  };
+  const objectiveHas = (i: number, c: Cell) => {
+    const o = doc.victory?.objectives[i];
+    return !!o && (o.kind === 'hold' || o.kind === 'protect') && o.hexes.some((h) => h[0] === c[0] && h[1] === c[1]);
+  };
+  const endStroke = () => {
+    if (!stroke) return;
+    const s = stroke;
+    stroke = null;
+    lastStrokeEnd = Date.now();
+    if (tool === 'select' && s.grab && s.cell && unitAt(doc, s.grab)) {
+      const u = unitAt(doc, s.grab)!;
+      if (u.at.join() !== s.cell.join()) {
+        const err = moveUnit(doc, s.grab, s.cell);
+        if (err) toast(err);
+        else selectedCell = s.cell;
+      }
+    }
+    commit(s.before);
+    render();
+  };
+  const startStroke = (x: number, y: number) => {
+    stroke = { before: JSON.stringify(doc), last: '', mode: true, grab: null, cell: null };
+    applyAt('start', x, y);
+  };
+
+  const wrap = $('map-wrap');
+  const vp = new MapViewport(wrap, svg, {
+    strokeMode: () => tool !== 'pan',
+    onStroke: (phase, _hex, p) => {
+      if (phase === 'start') startStroke(p.x, p.y);
+      else if (phase === 'move') applyAt('move', p.x, p.y);
+      else endStroke();
+    },
+    onContext: (hex) => {
+      // Right click / long press: look at the hex, whatever the tool.
+      selectedCell = cellOf(hex);
+      selectedUnit = selectedCell ? topUnit(selectedCell) : null;
+      setTool('select');
+    },
+    minZoom: 0.2,
+  });
+  // A tap on a touch screen is a click (strokes start only when the finger moves).
+  svg.addEventListener('click', (e) => {
+    if (Date.now() - lastStrokeEnd < 300 || vp.moved || tool === 'pan') return;
+    startStroke(e.clientX, e.clientY);
+    endStroke();
+  });
+  // Desktop: show the hex side a river/bridge click would change.
+  wrap.addEventListener('mousemove', (e) => {
+    if (tool !== 'river' && tool !== 'bridge') return;
+    const ed = edgeAt(e.clientX, e.clientY);
+    const k = ed ? ed.join() : null;
+    if (k !== hoverEdge) { hoverEdge = k; renderHover(); }
+  });
+  wrap.addEventListener('mouseleave', () => { hoverEdge = null; renderHover(); });
+
+  // ---------- Rendering ----------
+  const docUnits = (): Unit[] => [
+    ...doc.forces.flatMap((f) => f.units.map((u, i) => ({ id: `${f.id}:${i}`, type: u.type, side: 'players' as const, owner: f.id, pos: cellToHex(u.at), hp: u.hp ?? UNIT_TYPES[u.type]?.hp ?? 1 }))),
+    ...doc.monsters.map((u, i) => ({ id: `monsters:${i}`, type: u.type, side: 'monsters' as const, owner: null, pos: cellToHex(u.at), hp: u.hp ?? UNIT_TYPES[u.type]?.hp ?? 1 })),
+  ].filter((u) => UNIT_TYPES[u.type]);
+  const slots = () => doc.forces.map((f) => ({ id: f.id, name: f.name }));
+
+  function renderMap() {
+    const map = scenarioMapToGameMap(doc.map);
+    const { w, h } = mapPixelSize(map.width, map.height);
+    svg.setAttribute('width', String(w));
+    svg.setAttribute('height', String(h));
+    vp.fit(w, h, isMobile);
+    let html = terrainSvg(map) + riversSvg(map);
+    const victory = toBattleVictory(doc.victory, []);
+    html += objectivesSvg(victory);
+    if (tool === 'objective') {
+      const o = victory.objectives[activeObjective];
+      if (o && (o.kind === 'hold' || o.kind === 'protect')) for (const hx of o.hexes) html += `<polygon class="ed-active-obj" points="${hexCorners(hx)}"/>`;
+    }
+    if (selectedCell) html += `<polygon class="hex-selected" points="${hexCorners(cellToHex(selectedCell))}"/>`;
+    const units = docUnits();
+    const stacks = new Map<string, Unit[]>();
+    for (const u of units) stacks.set(hexKey(u.pos), [...(stacks.get(hexKey(u.pos)) ?? []), u]);
+    const selId = selectedUnit ? `${ownerKey(selectedUnit.owner)}:${selectedUnit.index}` : null;
+    for (const here of stacks.values()) {
+      html += stackSvg(here, selId, (u, offset) => counterSvg(u, { tint: u.side === 'players' ? forceTint(slots(), u.owner) : undefined, selected: u.id === selId, offset }));
+    }
+    html += hitAreasSvg(map);
+    html += '<g id="ed-hover"></g>';
+    svg.innerHTML = html;
+    renderHover();
+  }
+  function renderHover() {
+    const g = document.getElementById('ed-hover');
+    if (!g) return;
+    if (!hoverEdge) { g.innerHTML = ''; return; }
+    const [c, r, d] = hoverEdge.split(',');
+    const ref: EdgeRef = [+c, +r, d as EdgeRef[2]];
+    const [ka, kb] = (edgeFromRef(ref)).map(parseHexKey);
+    const seg = edgeSegment(ka, kb);
+    g.innerHTML = seg ? `<line class="ed-edge-hover" x1="${seg[0].x}" y1="${seg[0].y}" x2="${seg[1].x}" y2="${seg[1].y}"/>` : '';
+  }
+  const edgeFromRef = (ref: EdgeRef) => {
+    const a = cellToHex([ref[0], ref[1]]);
+    const d = { E: { q: 1, r: 0 }, SE: { q: 0, r: 1 }, SW: { q: -1, r: 1 } }[ref[2]];
+    return [hexKey(a), hexKey({ q: a.q + d.q, r: a.r + d.r })];
+  };
+
+  function renderTools() {
+    $('ed-tools').innerHTML = `<h3>Tools</h3><div class="ed-grid">${TOOLS.filter((t) => !t.mobileOnly || isMobile)
+      .map((t) => `<button data-tool="${t.id}" class="${t.id === tool ? 'active' : ''}">${t.name}</button>`).join('')}</div>
+      <div class="muted ed-hint">${TOOLS.find((t) => t.id === tool)!.hint}${isMobile && tool !== 'pan' ? ' Two fingers move and zoom the map.' : ''}</div>`;
+    const o = $('ed-options');
+    switch (tool) {
+      case 'terrain':
+      case 'fill':
+        o.innerHTML = `<h3>Terrain</h3><div class="ed-grid">${TERRAINS.map((t) => `<button data-terrain="${t.id}" class="sw t-${t.id} ${t.id === terrain ? 'active' : ''}">${t.name}</button>`).join('')}</div>
+          ${tool === 'terrain' ? `<h3>Brush</h3><div class="ed-grid"><button data-brush="1" class="${brush === 1 ? 'active' : ''}">1 hex</button><button data-brush="3" class="${brush === 3 ? 'active' : ''}">Hex + neighbours</button></div>` : ''}`;
+        break;
+      case 'unit': {
+        const side = placeOwner === 'monsters' ? 'monsters' : 'players';
+        const types = Object.values(UNIT_TYPES).filter((t) => t.side === side);
+        if (!types.some((t) => t.id === placeType)) placeType = types[0].id;
+        o.innerHTML = `<h3>Place for</h3><div class="ed-grid">${[...doc.forces.map((f) => ({ id: f.id, name: f.name })), { id: 'monsters', name: 'Monsters' }]
+          .map((f) => `<button data-owner="${esc(f.id)}" class="${f.id === placeOwner ? 'active' : ''}">${f.id === 'monsters' ? '' : `<span class="force-dot" style="background:${forceTint(slots(), f.id)}"></span>`}${esc(f.name)}</button>`).join('')}</div>
+          <h3>Unit</h3><div class="ed-units">${types.map((t) => `<button data-type="${t.id}" class="${t.id === placeType ? 'active' : ''}"><svg viewBox="-14 -9 28 18" width="28" height="18">${symbolSvg(t.symbol)}</svg><span>${t.name}</span></button>`).join('')}</div>`;
+        break;
+      }
+      case 'objective': {
+        const list = (doc.victory?.objectives ?? []).map((ob, i) => ({ ob, i })).filter(({ ob }) => ob.kind === 'hold' || ob.kind === 'protect');
+        o.innerHTML = `<h3>Objective to mark</h3>${list.length ? list.map(({ ob, i }) => `<button data-objective="${i}" class="ed-wide ${i === activeObjective ? 'active' : ''}">${esc(describeObjective(toBattleVictory({ objectives: [ob] }, []).objectives[0]))} · ${'hexes' in ob ? ob.hexes.length : 0} hex</button>`).join('') : '<div class="muted">No hold or protect objective yet: the first click adds a hold objective.</div>'}
+          <div class="ed-grid" style="margin-top:8px"><button data-add-objective="hold">+ Hold</button><button data-add-objective="protect">+ Protect</button></div>
+          <div class="muted ed-hint">Names, counts and the turn limit are in the Map tab.</div>`;
+        break;
+      }
+      case 'select':
+        o.innerHTML = selectedCell ? hexPanel(selectedCell) : '<div class="muted">Click a hex.</div>';
+        break;
+      default:
+        o.innerHTML = '';
+    }
+  }
+
+  function hexPanel(c: Cell) {
+    const t = terrainOf(doc, c);
+    const here = unitsIn(doc, c);
+    const unitRow = (x: (typeof here)[number]) => {
+      const ut = UNIT_TYPES[x.unit.type];
+      const k = `${ownerKey(x.owner)}|${x.index}`;
+      const sel = sameRef(selectedUnit, x);
+      const owners = x.owner === 'monsters' ? '' : `<select data-unit-force="${k}">${doc.forces.map((f) => `<option value="${esc(f.id)}" ${ownerKey(x.owner) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>`;
+      return `<div class="ed-unit ${sel ? 'sel' : ''}"><b>${ut?.name ?? x.unit.type}</b> <span class="muted">${x.owner === 'monsters' ? 'Monsters' : ''}</span>
+        <div class="ed-row">${owners}<label>HP <input type="number" min="1" max="${ut?.hp ?? 1}" value="${x.unit.hp ?? ut?.hp ?? 1}" data-unit-hp="${k}"></label><button data-unit-del="${k}">Delete</button></div></div>`;
+    };
+    return `<h3>Hex ${c[0]}, ${c[1]}</h3><div>${t[0].toUpperCase() + t.slice(1)} · holds ${STACK_LIMIT[t]}</div>
+      ${here.length ? here.map(unitRow).join('') : '<div class="muted" style="margin-top:6px">No units.</div>'}`;
+  }
+
+  function renderMapTab() {
+    const v = doc.victory;
+    const objs = v?.objectives ?? [];
+    $('ed-map').innerHTML = `
+      <h3>Scenario</h3>
+      <label class="ed-field">Name <input id="ed-name" value="${esc(doc.name)}"></label>
+      <label class="ed-field">Description <textarea id="ed-desc" rows="2">${esc(doc.description ?? '')}</textarea></label>
+      <h3>Size</h3>
+      <div class="ed-row"><label>Width <input type="number" id="ed-w" min="1" value="${doc.map.width}"></label><label>Height <input type="number" id="ed-h" min="1" value="${doc.map.height}"></label><button id="ed-resize">Apply</button></div>
+      <div class="muted ed-hint">Hexes are added or cut on the east and south sides.</div>
+      <h3>Forces <span class="muted">· one player commands one force</span></h3>
+      ${doc.forces.map((f) => `<div class="ed-row"><span class="force-dot" style="background:${forceTint(slots(), f.id)}"></span><input data-force-name="${esc(f.id)}" value="${esc(f.name)}"><span class="muted">${f.units.length} u.</span>${doc.forces.length > 1 ? `<button data-force-del="${esc(f.id)}" title="Delete the force; its units go to the first other force">✕</button>` : ''}</div>`).join('')}
+      <button id="ed-add-force">+ Force</button>
+      <h3 style="margin-top:14px">Objectives</h3>
+      <label class="ed-field">Turn limit <input type="number" id="ed-limit" min="0" placeholder="none" value="${v?.turnLimit ?? ''}"></label>
+      ${objs.length ? '' : '<div class="muted">None: the players win by destroying all monsters.</div>'}
+      ${objs.map((o, i) => objectiveRow(o, i)).join('')}
+      <div class="ed-grid" style="margin-top:6px">${(['destroyAll', 'hold', 'protect', 'survive'] as const).map((k) => `<button data-add-objective="${k}">+ ${({ destroyAll: 'Destroy all', hold: 'Hold', protect: 'Protect', survive: 'Survive' })[k]}</button>`).join('')}</div>`;
+  }
+
+  function objectiveRow(o: Objective, i: number) {
+    const kind = ({ destroyAll: 'Destroy all monsters', hold: 'Hold hexes', protect: 'Keep monsters out', survive: 'Survive' })[o.kind];
+    let extra = '';
+    if (o.kind === 'hold') {
+      extra = `<label>Hold <input type="number" min="1" max="${Math.max(1, o.hexes.length)}" data-obj-count="${i}" value="${o.count ?? o.hexes.length}"> of ${o.hexes.length} hexes</label>
+        <label><input type="checkbox" data-obj-atend="${i}" ${o.atEnd ? 'checked' : ''}> only at the end</label>
+        <button data-obj-mark="${i}">Mark hexes</button>`;
+    } else if (o.kind === 'protect') {
+      extra = `<span class="muted">${o.hexes.length} hexes</span><button data-obj-mark="${i}">Mark hexes</button>`;
+    } else if (o.kind === 'survive') {
+      extra = `<label>At least <input type="number" min="1" data-obj-min="${i}" value="${o.minUnits ?? 1}"> battalions</label>`;
+    }
+    return `<div class="ed-obj"><div class="ed-row"><b>${kind}</b>${o.kind !== 'destroyAll' ? `<input data-obj-name="${i}" placeholder="Name" value="${esc(o.name ?? '')}">` : ''}<button data-obj-del="${i}">✕</button></div><div class="ed-row">${extra}</div></div>`;
+  }
+
+  function renderFileTab() {
+    const res = validateScenario(doc);
+    const errors = res.ok ? [] : res.errors;
+    $('ed-file').innerHTML = `
+      <h3>Check</h3>
+      ${errors.length ? `<div class="ed-errors">${errors.map((e) => `<div>✗ ${esc(e)}</div>`).join('')}</div>` : '<div class="good">✓ The map is ready to play.</div>'}
+      <h3 style="margin-top:14px">File</h3>
+      <div class="ed-grid">
+        <button id="ed-open">Open file…</button>
+        <button id="ed-download">Download</button>
+        <button id="ed-copy">Copy JSON</button>
+        <button id="ed-builtin">Load River Bridgehead</button>
+      </div>
+      <input type="file" id="ed-file-input" accept=".json,application/json" hidden>
+      <div class="muted ed-hint">Files are *.wgmap.json. The draft is also kept in this browser.</div>
+      <h3 style="margin-top:14px">New map</h3>
+      <div class="ed-row"><label>Width <input type="number" id="ed-new-w" min="1" value="16"></label><label>Height <input type="number" id="ed-new-h" min="1" value="12"></label><button id="ed-new">Create</button></div>
+      ${!import.meta.env.VITE_OFFLINE ? '<h3 style="margin-top:14px">Online</h3><button id="ed-online">Play online on this map</button><div class="muted ed-hint">Restarts the server battle on this map for everyone in it.</div>' : ''}`;
+    document.querySelector<HTMLElement>('#sheet-tabs [data-tab="file"]')!.textContent = errors.length ? `File · ${errors.length} ✗` : 'File';
+  }
+
+  function render() {
+    $('ed-title').textContent = doc.name;
+    $<HTMLButtonElement>('ed-undo').disabled = !undo.length;
+    $<HTMLButtonElement>('ed-redo').disabled = !redo.length;
+    $('hint').textContent = isMobile ? '' : 'Left button: use the tool. Right click: look at a hex. Right drag: pan, wheel: zoom';
+    renderMap();
+    renderTools();
+    // Don't rebuild a form while the user types in it.
+    if (!$('ed-map').contains(document.activeElement)) renderMapTab();
+    renderFileTab();
+    applySheet();
+  }
+
+  const setTool = (t: Tool) => {
+    tool = t;
+    hoverEdge = null;
+    render();
+  };
+
+  // ---------- Panel events ----------
+  document.addEventListener('click', (e) => {
+    const b = (e.target as Element).closest<HTMLElement>('button');
+    if (!b || !$('side').contains(b)) return;
+    const d = b.dataset;
+    if (d.tool) return setTool(d.tool as Tool);
+    if (d.terrain) { terrain = d.terrain as Terrain; return render(); }
+    if (d.brush) { brush = Number(d.brush) as 1 | 3; return render(); }
+    if (d.owner) { placeOwner = d.owner; return render(); }
+    if (d.type) { placeType = d.type; return render(); }
+    if (d.objective) { activeObjective = Number(d.objective); return render(); }
+    if (d.addObjective) {
+      change(() => { activeObjective = addObjective(doc, d.addObjective as Objective['kind']); });
+      if (d.addObjective === 'hold' || d.addObjective === 'protect') { setTool('objective'); if (isMobile) showTab('tools'); }
+      return;
+    }
+    if (d.objMark) { activeObjective = Number(d.objMark); setTool('objective'); if (isMobile) showTab('tools'); return; }
+    if (d.objDel) return change(() => { doc.victory!.objectives.splice(Number(d.objDel), 1); if (!doc.victory!.objectives.length && !doc.victory!.turnLimit) delete doc.victory; activeObjective = -1; });
+    if (d.forceDel) return change(() => removeForce(doc, d.forceDel!, doc.forces.find((f) => f.id !== d.forceDel)?.id));
+    if (d.unitDel) { const [o, i] = d.unitDel.split('|'); return change(() => removeUnit(doc, { owner: ownerOf(o), index: Number(i) })); }
+    switch (b.id) {
+      case 'ed-add-force': return change(() => { placeOwner = addForce(doc); });
+      case 'ed-resize': {
+        const w = Number($<HTMLInputElement>('ed-w').value), h = Number($<HTMLInputElement>('ed-h').value);
+        if (!(w >= 1 && h >= 1 && Number.isInteger(w) && Number.isInteger(h))) return toast('Width and height must be whole numbers from 1');
+        if (w * h > 20000) return toast('That is more than 20000 hexes: too big for the game server');
+        let removed = 0;
+        change(() => { removed = resizeMap(doc, w, h); });
+        vp.refit();
+        render();
+        if (removed) toast(`${removed} unit(s) fell off the map and were removed (Undo brings them back)`);
+        return;
+      }
+      case 'ed-open': return $<HTMLInputElement>('ed-file-input').click();
+      case 'ed-download': return download();
+      case 'ed-copy':
+        navigator.clipboard?.writeText(JSON.stringify(doc, null, 2)).then(() => toast('Copied'), () => toast('Copy is not allowed here'));
+        return;
+      case 'ed-builtin': return replaceDoc(structuredClone(RIVER_BRIDGEHEAD));
+      case 'ed-new': {
+        const w = Number($<HTMLInputElement>('ed-new-w').value), h = Number($<HTMLInputElement>('ed-new-h').value);
+        if (!(w >= 1 && h >= 1 && w * h <= 20000)) return toast('Size: whole numbers from 1, at most 20000 hexes');
+        return replaceDoc(newScenario(w, h));
+      }
+      case 'ed-online': {
+        if (!checkPlayable()) return;
+        store.set('wg-play-scenario', JSON.stringify(doc));
+        location.hash = '';
+        location.reload();
+      }
+    }
+  }, { signal });
+  /** Replace the whole map (new / open / built-in); Undo brings the old one back. */
+  const replaceDoc = (next: ScenarioFile) => {
+    change(() => { doc = next; });
+    selectedCell = null;
+    selectedUnit = null;
+    activeObjective = -1;
+    vp.refit();
+    render();
+  };
+  document.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (!$('side').contains(el)) return;
+    const d = el.dataset;
+    const num = Number(el.value);
+    if (el.id === 'ed-name') return change(() => { doc.name = el.value.trim() || 'Untitled'; });
+    if (el.id === 'ed-desc') return change(() => { if (el.value.trim()) doc.description = el.value.trim(); else delete doc.description; });
+    if (el.id === 'ed-limit') return change(() => {
+      doc.victory ??= { objectives: [] };
+      if (num >= 1) doc.victory.turnLimit = Math.round(num); else delete doc.victory.turnLimit;
+      if (!doc.victory.objectives.length && !doc.victory.turnLimit) delete doc.victory;
+    });
+    if (el.id === 'ed-file-input') return void openFile(el);
+    if (d.forceName) return change(() => { const f = doc.forces.find((x) => x.id === d.forceName); if (f) f.name = el.value.trim() || f.id; });
+    const obj = (k: string | undefined) => doc.victory!.objectives[Number(k)];
+    if (d.objName) return change(() => { const o = obj(d.objName); if (o.kind !== 'destroyAll' || el.value) o.name = el.value.trim() || undefined; if (!o.name) delete o.name; });
+    if (d.objCount) return change(() => { const o = obj(d.objCount); if (o.kind === 'hold') { if (num >= 1 && num < o.hexes.length) o.count = Math.round(num); else delete o.count; } });
+    if (d.objAtend) return change(() => { const o = obj(d.objAtend); if (o.kind === 'hold') { if (el.checked) { o.atEnd = true; doc.victory!.turnLimit ??= 10; } else delete o.atEnd; } });
+    if (d.objMin) return change(() => { const o = obj(d.objMin); if (o.kind === 'survive') o.minUnits = Math.max(1, Math.round(num) || 1); });
+    if (d.unitHp) {
+      const [o, i] = d.unitHp.split('|');
+      return change(() => { const u = unitAt(doc, { owner: ownerOf(o), index: Number(i) }); if (!u) return; const max = UNIT_TYPES[u.type].hp; if (num >= 1 && num < max) u.hp = Math.round(num); else delete u.hp; });
+    }
+    if (d.unitForce) {
+      const [o, i] = d.unitForce.split('|');
+      return change(() => { selectedUnit = changeForce(doc, { owner: ownerOf(o), index: Number(i) }, el.value); });
+    }
+  }, { signal });
+
+  const openFile = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    let json: unknown;
+    try { json = JSON.parse(await file.text()); } catch { return toast(`${file.name}: not a JSON file`); }
+    const res = validateScenario(json);
+    // A file with problems still opens (that is what the editor is for), as long as it has the right shape.
+    const j = json as Partial<ScenarioFile>;
+    if (!res.ok && !(j?.map?.terrain && Array.isArray(j.forces) && Array.isArray(j.monsters))) return toast(`${file.name}: ${res.errors[0]}`);
+    replaceDoc(json as ScenarioFile);
+    toast(`Opened ${file.name}${res.ok ? '' : `, ${res.errors.length} problem(s): see the File tab`}`);
+  };
+
+  const fileName = () => `${doc.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'map'}.wgmap.json`;
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const checkPlayable = () => {
+    const res = validateScenario(doc);
+    if (res.ok) return true;
+    toast(`Fix ${res.errors.length} problem(s) first: ${res.errors[0]}`);
+    showTab('file');
+    return false;
+  };
+
+  // ---------- Top bar and keys ----------
+  $('ed-undo').addEventListener('click', () => restore(undo, redo));
+  $('ed-redo').addEventListener('click', () => restore(redo, undo));
+  $('ed-exit').addEventListener('click', () => { location.hash = ''; location.reload(); });
+  $('ed-test').addEventListener('click', () => {
+    if (!checkPlayable()) return;
+    store.set(DRAFT_KEY, JSON.stringify(doc));
+    life.abort();
+    // Start the battle in this page with this map; "Back to editor" reloads the editor with the draft.
+    (globalThis as { wgTestScenario?: ScenarioFile }).wgTestScenario = structuredClone(doc);
+    history.replaceState(null, '', location.pathname + location.search);
+    document.body.className = '';
+    document.body.innerHTML = battleHtml;
+    startBattle();
+  });
+  document.addEventListener('keydown', (e) => {
+    if ((e.target as Element).closest('input, textarea, select')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); restore(e.shiftKey ? redo : undo, e.shiftKey ? undo : redo); }
+    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); restore(redo, undo); }
+  }, { signal });
+
+  render();
+}

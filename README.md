@@ -17,7 +17,9 @@ Production: `npm run build && npm start`, then open http://localhost:8080 (the s
 
 Single-file offline build: `npm run build:offline -w client` produces `client/dist-offline/wargame.html`. The server (`BattleRoom`) runs right inside the browser tab, with the same client code. Handy for quick tests without installing anything.
 
-To play with two people, open the game in a second incognito tab or another browser: the second player takes the "Commander 2" seat.
+To play together, open the game in a second incognito tab or another browser. Each player commands one force of the scenario (River Bridgehead has two); a new player gets the first free force, and anyone can switch to a free force by clicking it in the top bar (on a phone: Battalions tab, Forces). Forces nobody has taken can be commanded by any player, so solo play works. Each force's counters have their own tint.
+
+**Load map** starts a new battle on a scenario file (`*.wgmap.json`) for everyone in the room; the server checks the file again. **New battle** restarts the current map.
 
 ## Architecture
 
@@ -45,11 +47,21 @@ client            battle screen: Vite + TypeScript, map drawn in SVG
 
 The client detects the device on load (and on resize): a touch-first device (`pointer: coarse`, no hover) or a screen narrower than 760 px gets the mobile layout. The map fills the screen and the side panel becomes a bottom sheet with tabs (Selected / Battalions / Log). Touch controls: tap = click, drag = pan, pinch = zoom, long press = hex menu. The forecast of an attack order is shown under the order in the Selected tab. Force a layout with `?ui=mobile` or `?ui=desktop`.
 
-## Scenarios
+## Scenarios and the map editor
 
-A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers and bridges on hex edges), player forces (one player commands one force), monsters and objectives. The format and its checks are in `packages/engine/src/scenarioFile.ts`; built-in scenarios live in `packages/engine/scenarios/`. The map editor that will create these files is planned in [docs/map-editor-plan.md](docs/map-editor-plan.md). Objectives are validated already but not played yet: for now a battle is won by destroying all monsters.
+A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers and bridges on hex edges), player forces (one player commands one force), monsters and objectives. The format and its checks are in `packages/engine/src/scenarioFile.ts`, editing operations in `scenarioEdit.ts`; built-in scenarios live in `packages/engine/scenarios/`. Plan: [docs/map-editor-plan.md](docs/map-editor-plan.md).
+
+The **map editor** opens with the **Editor** button in the battle (or `#editor` at the end of the address):
+
+- Tools: **Terrain** (brush of 1 hex or hex + neighbours), **Fill**, **River** (click near a hex side, or drag along the sides), **Bridge** (on a river), **Units** (pick a force or Monsters, then a unit type), **Erase**, **Objective** (mark hexes of a hold / protect objective), **Select** (look at a hex, change a unit's force or HP, delete it, drag it to another hex).
+- Map tab: name, description, size (east/south sides grow or shrink), forces, turn limit and objectives. File tab: the list of problems that stop the map from being played, Open / Download / Copy JSON, the built-in map, a new empty map, and (online) "Play online on this map".
+- Undo / Redo (Ctrl+Z / Ctrl+Shift+Z). The draft is kept in the browser.
+- **Test battle** plays the map right in the tab (the server isn't involved); **Back to editor** returns to the draft.
+- Desktop: left button uses the tool, right click looks at a hex, right drag pans, wheel zooms. Phone: one finger uses the tool, two fingers pan and zoom, a tap works as a click, long press looks at a hex; the **Hand** tool makes one finger pan.
 
 ## Rules implemented so far
+
+- **Objectives and turn limit** (from the scenario, `packages/engine/src/victory.ts`): the players win when every objective is met. Kinds: *destroy all monsters*; *hold* hexes (at once, or at the end of the last turn); *protect* hexes (a monster ending a turn there loses the battle); *survive* (keep N battalions or a share of HP until the turn limit). The players lose when all their units are gone, an objective fails, or the turn limit passes without a win. Objective hexes have a flag on the map (gold = hold, blue = protect); the list with progress is in the Battalions panel. A scenario without objectives plays as "destroy all monsters". River Bridgehead: destroy the monsters within 15 turns and keep them out of the field hospital.
 
 Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit-design.md) and live in `packages/engine/src/data.ts`.
 
@@ -65,7 +77,7 @@ Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit
 - **Standing orders** (kept from turn to turn, hidden from the enemy): *Return fire* — any targets, light armor only (armor < 50, soft included), heavy armor only, or never; applies to return fire and to the defender's first shots in an assault. *Retreat on losses* — a unit that took losses and fell to the chosen HP % falls back one hex away from the enemy, after the fire phase (before assaulters advance).
 - **Simultaneous fire:** damage is computed from HP at the start of the fire phase and applied at the end.
 - **Vision and line of sight:** a unit sees hexes within its vision range if the line between hex centres is clear. Forest and hills between the two hexes block it (the target's own hex never does); a unit on hills sees over forest, and hill-to-hill sees over hills; a line running exactly along a hex edge is blocked only if both hexes beside it block; adjacent hexes always see each other. Direct-fire units need their own line of sight to the target; Indirect Fire units (artillery, mortars) can fire at any hex their side sees. Stop on contact uses the unit's own sight. The monster AI only knows what the monsters see; with no player in sight they push west.
-- **Monster AI:** attacks the target in range it expects to hurt most, otherwise moves toward the nearest player unit.
+- **Monster AI:** attacks the target in range it expects to hurt most, otherwise moves toward the nearest player unit. If the scenario has objective hexes (hold or protect), monsters head for the nearest of them instead and stay there once they reach one.
 
 ## Not done yet
 

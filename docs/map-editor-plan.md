@@ -2,7 +2,9 @@
 
 Status: plan only, no code yet. Based on the `claude/standing-orders-1796551350` branch (PR 4: standing orders, line of sight).
 
-Goal: a map and scenario editor in the browser client. Paint hex terrain, draw rivers and bridges on hex edges, place units of both sides, save the result as a file and start a battle on it. Works on desktop and on phones.
+Goal: a map and scenario editor in the browser client. Paint hex terrain, draw rivers and bridges on hex edges, place units of both sides grouped into forces, set objectives, save the result as a file and start a battle on it. Works on desktop and on phones.
+
+Decisions by Egor (2026-12-06): objectives go into the scenario format now; anyone in the room may switch the map online until there is a lobby; map size is set freely (no fixed maximum); any number of commanders from 1, units are grouped into forces and each player takes one force.
 
 ## 1. How the test map works today
 
@@ -19,7 +21,7 @@ So the runtime model already supports any map; what is missing is a file format,
 
 ## 2. Scenario file format
 
-One JSON file = one scenario (map + forces + slots). Stored with the `.wgmap.json` extension.
+One JSON file = one scenario (map + forces + objectives). Stored with the `.wgmap.json` extension.
 
 ```jsonc
 {
@@ -41,15 +43,31 @@ One JSON file = one scenario (map + forces + slots). Stored with the `.wgmap.jso
     "rivers": [[7, 0, "E"], [7, 0, "SE"]],
     "bridges": [[8, 3, "E"]]
   },
-  "slots": [
-    { "id": "alpha", "name": "Commander 1" },
-    { "id": "bravo", "name": "Commander 2" }
+  // Player forces: any number from 1. Each player takes one force and commands its units.
+  "forces": [
+    {
+      "id": "north",
+      "name": "Northern group",
+      "units": [
+        { "type": "infantry", "at": [2, 2] },
+        { "type": "mortars", "at": [1, 3], "hp": 3 }   // optional: "hp" (start damaged), "stance" (standing orders preset)
+      ]
+    },
+    { "id": "south", "name": "Armoured group", "units": [{ "type": "mediumTanks", "at": [4, 6] }] }
   ],
-  "units": [
-    { "type": "infantry", "side": "players", "owner": "alpha", "at": [2, 2] },
-    { "type": "crawlers", "side": "monsters", "at": [12, 2] },
-    // optional per-unit fields: "hp" (start damaged), "stance" (standing orders preset)
-  ]
+  // Monsters are run by the AI and have no forces.
+  "monsters": [
+    { "type": "crawlers", "at": [12, 2] }
+  ],
+  "victory": {
+    "turnLimit": 12,               // optional; when reached without a win, the players lose
+    "objectives": [
+      { "kind": "destroyAll" },
+      { "kind": "hold", "name": "East bridge", "hexes": [[8, 3], [9, 3]], "atEnd": true },
+      { "kind": "protect", "name": "Field hospital", "hexes": [[1, 6]] },
+      { "kind": "survive", "minUnits": 3 }
+    ]
+  }
 }
 ```
 
@@ -58,14 +76,21 @@ Why this shape:
 - **Offset `[col, row]` in the file, axial inside the engine.** Offset coordinates read like a grid and survive resizing better; the loader converts with `offsetToAxial`.
 - **Terrain as row strings.** Compact, readable in a diff, same legend as today. A new terrain type only needs a new letter.
 - **Edges as `[col, row, dir]` with three canonical directions.** No duplicates (`a|b` vs `b|a`), easy to read. Converted to `edgeKey` on load.
+- **Units live inside their force.** A force is what one player commands; at runtime a force becomes a player slot and its units get `owner = force.id`, so `canCommand` and the server keep working as now. Units of a force nobody has taken stay commandable by anyone (solo play, as today).
 - **No unit ids in the file.** The loader assigns `p1…`/`m1…` as now, so ids never clash.
 - **`version`.** The loader upgrades old versions; unknown future fields are ignored.
-- Victory conditions stay as they are for version 1 (see open questions). The format leaves room for an optional `"victory"` block later.
+- **Objectives** (all player-side, monsters are AI). The players win when every objective is met; they lose when all their units are gone, a `protect` objective is broken, or `turnLimit` passes without a win. Kinds in v1:
+  - `destroyAll`: no monsters left (today's only rule; it is the default when `victory` is missing, so old files behave as now).
+  - `hold`: players' units stand in the listed hexes (all of them, or `count` of them) with no monster there. `atEnd: true` checks only when the turn limit is reached; otherwise it is met as soon as it holds at the end of a turn.
+  - `protect`: a monster must never end a turn in any of these hexes.
+  - `survive`: at least `minUnits` player units (or `minHpPercent` of total HP) alive at the turn limit.
+  Each objective has an optional `name` shown on the map and in the battle panel. More kinds (exit units off a map edge, per-force objectives) can be added later without breaking files.
 
 Engine API (new file `packages/engine/src/scenarioFile.ts`):
 
-- `validateScenario(json: unknown): { ok: true; scenario: ScenarioFile } | { ok: false; errors: string[] }`: shape, size limits (for example up to 60×60 hexes and 200 units), known terrain letters and unit types, units inside the map and not on water, stack limits (`STACK_LIMIT`), bridges only on river edges, edges inside the map, `owner` pointing to an existing slot, at least one unit per side.
+- `validateScenario(json: unknown): { ok: true; scenario: ScenarioFile } | { ok: false; errors: string[] }`: shape, map size (any width/height from 1; the server has a configurable safety cap `MAX_MAP_HEXES`, only against abuse), known terrain letters and unit types, units inside the map and not on water, stack limits (`STACK_LIMIT`), bridges only on river edges, edges inside the map, at least one force, unique force ids, every force has a unit, at least one monster, objective hexes inside the map and on passable terrain.
 - `scenarioToState(s: ScenarioFile, seed): GameState` and `stateToScenario(state, meta): ScenarioFile`.
+- `checkVictory(state)` moves out of `resolve.ts` into its own module and reads `state.victory` (copied from the scenario); `GameState` gets `victory` and the battle view shows the objectives and turns left.
 - Built-in scenarios move to `packages/engine/scenarios/*.wgmap.json`; `createDemoBattle()` becomes `scenarioToState(riverBridgehead)`. A test checks that the converted demo gives exactly the same `GameState` as the current code before the old code is deleted.
 
 ## 3. Editor screen
@@ -87,7 +112,8 @@ Editor state: a `ScenarioFile`-like object in memory, plus an undo stack. Everyt
 | **Fill** | Flood-fill the connected area of the same terrain | — | Handy for big forests and "start from all plain". |
 | **River** | Toggle the river on the edge nearest to the pointer | Draw a continuous river along the edges the pointer crosses | Hovered edge is highlighted before clicking. Removing a river also removes its bridge. |
 | **Bridge** | Toggle a bridge on a river edge | — | Only river edges are highlighted as valid. |
-| **Units** | Place the chosen unit type in the hex | Drag an existing unit to another hex | Picker: side (Players / Monsters), owner slot for players (Commander 1 / 2), unit type list filtered by side, with the NATO symbol. Stack limit and water are checked; the hex flashes red if not allowed. |
+| **Units** | Place the chosen unit type in the hex | Drag an existing unit to another hex | Picker: force (one of the players' forces, or Monsters), then unit type list filtered by side, with the NATO symbol. Each force has its own counter colour, so the forces are easy to tell apart. Stack limit and water are checked; the hex flashes red if not allowed. |
+| **Objective** | Add / remove the hex in the selected objective | Mark several hexes | Objective hexes are drawn with a flag and the objective name. |
 | **Select / erase** | Show the hex: terrain, edges, units. Delete a unit, change its owner, HP or standing orders | — | Right click on desktop / long press on mobile opens the same hex panel from any tool. |
 | **Hand** (mobile) | — | Pan | See mobile section. |
 
@@ -96,30 +122,33 @@ Edge picking: find the hex under the pointer, then the edge whose direction is c
 ### Map panel
 
 - Name, description.
-- Size: width and height with an anchor (grow/shrink on the east/south side by default). Units and edges that fall outside are listed and removed after a confirmation.
+- Size: any width and height, with an anchor (grow/shrink on the east/south side by default). Units, edges and objective hexes that fall outside are listed and removed after a confirmation. Above a few thousand hexes the editor warns that the SVG map may get slow (see the renderer note in README).
 - "New map": size + base terrain.
-- Slots: names of Commander 1 / 2 (slot ids stay `alpha`/`bravo` in v1).
+- **Forces**: list with add, rename, delete, reorder. Deleting a force asks what to do with its units (delete or move to another force). Selecting a force highlights its units on the map. Count shown: "3 forces = up to 3 players".
+- **Objectives**: list with add (pick kind), name, kind-specific fields (hexes, `atEnd`, `minUnits`), delete; turn limit field.
 
 ### File operations
 
 - **Autosave** of the current draft to `localStorage` after every change; on open the editor restores it.
 - **Download** the scenario as `name.wgmap.json`, **Open** a file from disk, **Copy JSON** / paste for quick sharing in chat.
 - **Load built-in** scenario (River Bridgehead) as a starting point.
-- **Validation panel**: the result of `validateScenario`, live. Errors block "Test battle"; warnings (for example "Commander 2 has no units") don't. Clicking an error centres the map on the hex.
+- **Validation panel**: the result of `validateScenario`, live. Errors block "Test battle"; warnings (for example "a force has only one unit", "very large map") don't. Clicking an error centres the map on the hex.
+- **Load map file**: the battle screen also gets a button to start a battle from a file, so a map can be played without opening the editor.
 - **Undo / redo**: Ctrl+Z / Ctrl+Shift+Z and buttons; one stroke (press → release) is one undo step.
 
 ## 4. Starting a battle from a map
 
 1. **Test battle (offline, works everywhere).** The editor creates a `LocalLink` with `new BattleRoom(scenario)` in the same tab and switches to the battle screen. No server needed; this is the main loop "edit → play → back to editor", with the draft untouched.
-2. **Online battle.** `BattleRoom` gets a constructor parameter `scenario` and the protocol message `restart` gets an optional field: `{ t: 'restart'; scenario?: ScenarioFile }`. The server runs `validateScenario` again (the client is never trusted), then restarts the room on that map; all players get the new state. `restart` without a scenario replays the current one. Until there is a lobby there is one room, so anyone connected can switch the map; this is fine for testing and gets an owner/lobby check later.
-3. **Battle title** comes from the scenario name instead of the hard-coded "River Bridgehead".
-4. Later, with the lobby: a list of built-in scenarios from the server plus "Upload your own" when creating a room.
+2. **Online battle.** `BattleRoom` gets a constructor parameter `scenario` and the protocol message `restart` gets an optional field: `{ t: 'restart'; scenario?: ScenarioFile }`. The server runs `validateScenario` again (the client is never trusted), then restarts the room on that map; all players get the new state. `restart` without a scenario replays the current one. Until there is a lobby there is one room and anyone connected can switch the map (Egor: fine for now).
+3. **Choosing a force.** Slots now come from the scenario's forces, any number. On join the server still gives a free force automatically; a new message `{ t: 'takeForce'; force: string | null }` lets a player switch to another free force (or step out and watch). The top bar shows the forces as now (name, player, ready), and a player can tap a free one to take it. The turn resolves when every connected player who holds a force is ready, as now.
+4. **Battle title** comes from the scenario name instead of the hard-coded "River Bridgehead".
+5. Later, with the lobby: a list of built-in scenarios from the server plus "Upload your own" when creating a room.
 
 ## 5. Mobile
 
 The client already has a mobile mode (`body.mobile`, bottom sheet with tabs, tap / drag / pinch / long press). The editor follows the same layout:
 
-- **Bottom sheet tabs**: Tools (terrain, river, bridge, fill, erase), Units (side, owner, type), Map (name, size, slots), File (open, download, test battle, validation).
+- **Bottom sheet tabs**: Tools (terrain, river, bridge, fill, erase), Units (force, type), Map (name, size, forces, objectives), File (open, download, test battle, validation).
 - **Gestures**: in the battle one-finger drag pans, but in the editor one finger has to paint. So: one finger = use the current tool, **two fingers = pan and pinch-zoom**, long press = hex panel. A **Hand** tool button in the top bar switches one-finger drag back to panning, for people who prefer it.
 - **Edge picking on touch**: no hover, so the edge under the finger is highlighted while the finger is down and applied on release; a small magnifier is not needed if the map starts at zoom ≥ 1 in river/bridge tools. Rivers drawn by dragging work the same as on desktop.
 - **Big targets**: tool buttons at least 44 px; the unit list shows symbols, not only names.
@@ -131,18 +160,17 @@ The client already has a mobile mode (`body.mobile`, bottom sheet with tabs, tap
 
 Each stage is one PR and leaves the game working.
 
-1. **Scenario format in the engine.** `ScenarioFile` type, `validateScenario`, `scenarioToState`/`stateToScenario`, River Bridgehead as JSON, tests (round trip, the demo gives the same state, each validation error). No visible change.
-2. **Battle from a scenario.** `BattleRoom(scenario)`, `restart` with an optional scenario, title from the scenario, a debug "Load map file" button in the battle so a JSON file can already be played. Tests for the server-side validation.
-3. **Client refactor.** Move map drawing and pan/zoom/touch out of `main.ts` into `client/src/map/`. No visible change; check desktop and mobile by hand.
-4. **Editor MVP (desktop).** Editor page, terrain brush + fill, river and bridge tools, unit placement and erasing, undo/redo, autosave, download/open, validation panel, "Test battle" offline.
-5. **Editor on mobile.** Bottom sheet tabs, two-finger pan, hand tool, touch edge picking, tested on a phone and with `?ui=mobile`.
-6. **Polish.** Resize with anchor, brush size 3, unit HP/stance presets, copy/paste JSON, offline single-file build includes the editor, README section.
+1. **Scenario format in the engine.** `ScenarioFile` type with forces and objectives, `validateScenario`, `scenarioToState`/`stateToScenario`, River Bridgehead as JSON (two forces, `destroyAll`), tests (round trip, the demo gives the same state, each validation error). No visible change.
+2. **Objectives and turn limit.** `checkVictory` with `destroyAll`, `hold`, `protect`, `survive` and the turn limit; objectives in `GameView`, flags on the map and an objectives block in the battle panel (desktop and mobile), "Turn 5 / 12". Tests for each kind.
+3. **Battle from a scenario, any number of forces.** `BattleRoom(scenario)`, `restart` with an optional scenario, `takeForce`, force picker in the top bar, title from the scenario, "Load map file" button in the battle. Tests for the server-side validation and force switching.
+4. **Client refactor.** Move map drawing and pan/zoom/touch out of `main.ts` into `client/src/map/`. No visible change; check desktop and mobile by hand.
+5. **Editor MVP (desktop).** Editor page, terrain brush + fill, river and bridge tools, forces panel and unit placement, objective tool, map size, undo/redo, autosave, download/open, validation panel, "Test battle" offline.
+6. **Editor on mobile.** Bottom sheet tabs, two-finger pan, hand tool, touch edge picking, tested on a phone and with `?ui=mobile`.
+7. **Polish.** Resize anchor, brush size 3, unit HP/stance presets, copy/paste JSON, offline single-file build includes the editor, README section.
 
-Later (not in this plan): victory conditions and objectives in the scenario, turn limit, monster AI settings per scenario, scenario list on the server and in the lobby, mirrored/random map generation.
+Later (not in this plan): monster AI settings per scenario (for example "defend these hexes"), per-force objectives, scenario list on the server and in the lobby, mirrored/random map generation, Canvas renderer if very large maps get slow.
 
 ## 7. Open questions
 
-1. **Victory conditions**: keep "destroy all enemies" for every map, or add objectives (hold hexes, survive N turns) to the scenario format right away?
-2. **Who may change the map online** before there is a lobby: anyone in the room (proposed), or only offline test battles for now?
-3. **Map size limit**: 60×60 is proposed; the current map is 16×12. SVG is fine up to a few thousand hexes.
-4. **Slots**: always two commanders, or should the editor allow 1–4 player slots?
+1. **Monster AI and objectives.** Today the AI pushes west towards the players. With `hold` objectives it should probably also guard and counter-attack objective hexes; proposed for stage 2 as a simple rule (monsters near an objective move to it), to be confirmed.
+2. **Force colours.** Proposed: each force gets its own counter colour from a fixed palette, both in the editor and in battle.

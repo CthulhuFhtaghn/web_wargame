@@ -1,5 +1,5 @@
 import {
-  canCommand, normalizeStance, scenarioToState, validateScenario, RIVER_BRIDGEHEAD, type ScenarioFile, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
+  allForcesTaken, canCommand, takeForceError, MAX_FORCES_PER_PLAYER, type RoomPhase, normalizeStance, scenarioToState, validateScenario, RIVER_BRIDGEHEAD, type ScenarioFile, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
   type ClientMessage, type GameState, type Order, type Stance, type ServerMessage, type SlotStatus, type TurnRecord,
 } from '@wargame/engine';
 
@@ -14,24 +14,31 @@ interface Player {
   conn: Connection;
   token: string;
   name: string;
-  slot: string | null;
+  /** Forces this player holds (any number, up to forceLimit). */
+  forces: string[];
 }
 
 /**
- * One battle. Holds the authoritative GameState; clients only send intentions (orders, ready)
+ * One battle. Starts in the lobby, where players take forces; once every force is taken the battle begins.
+ * Holds the authoritative GameState; clients only send intentions (orders, ready)
  * and receive their filtered view. When every connected commander is ready, the turn resolves.
  */
 export class BattleRoom {
   private state: GameState;
+  private phase: RoomPhase = 'lobby';
   private players: Player[] = [];
+  /** Tokens of players who ended orders this turn. */
   private ready = new Set<string>();
-  /** Slot each token held last, so a reconnecting player gets it back. */
-  private lastSlot = new Map<string, string>();
+  /** Forces each token held when it left, so a reconnecting player gets them back if still free. */
+  private held = new Map<string, string[]>();
   /** Resolved turns as the players' side saw them (for replays and unit histories). */
   private history: TurnRecord[] = [];
 
-  /** The scenario this room plays; "New battle" restarts it. */
-  constructor(private scenario: ScenarioFile = RIVER_BRIDGEHEAD) {
+  /**
+   * scenario: the map this room plays ("New battle" restarts it).
+   * forceLimit: max forces per player, null = no limit (default: the shared MAX_FORCES_PER_PLAYER setting).
+   */
+  constructor(private scenario: ScenarioFile = RIVER_BRIDGEHEAD, private forceLimit: number | null = MAX_FORCES_PER_PLAYER) {
     this.state = scenarioToState(scenario);
   }
 
@@ -56,59 +63,76 @@ export class BattleRoom {
       case 'order': return this.setOrder(player, msg.unitId, msg.order);
       case 'stance': return this.setStance(player, msg.unitId, msg.stance);
       case 'ready': return this.setReady(player, msg.ready);
-      case 'takeForce': return this.takeForce(player, msg.force);
+      case 'takeForce': return this.takeForce(player, String(msg.force), msg.take !== false);
       case 'restart': return this.restart(player, msg.scenario);
     }
   }
 
   private join(conn: Connection, token: string, name: string) {
     // Same token from a new tab replaces the old connection.
+    const old = this.players.find((p) => p.token === token);
     this.players = this.players.filter((p) => p.token !== token);
-    const taken = new Set(this.players.map((p) => p.slot));
-    const wanted = this.lastSlot.get(token);
-    const slot =
-      wanted && !taken.has(wanted) ? wanted : this.state.slots.find((s) => !taken.has(s.id))?.id ?? null;
-    if (slot) this.lastSlot.set(token, slot);
-    this.players.push({ conn, token, name: String(name || 'Player').slice(0, 32), slot });
-    conn.send({ t: 'welcome', slot });
+    const player: Player = { conn, token, name: String(name || 'Player').slice(0, 32), forces: [] };
+    // Get back the forces held before, unless someone else has taken them meanwhile.
+    const slots = this.slotStatus();
+    for (const f of old?.forces ?? this.held.get(token) ?? []) {
+      if (!this.limitReached(player) && slots.find((s) => s.id === f && !s.player)) player.forces.push(f);
+    }
+    this.held.delete(token);
+    this.players.push(player);
+    this.maybeStart();
     this.broadcast();
   }
 
-  /** Switch to a free force, or step out (null) and watch. */
-  private takeForce(player: Player, force: string | null) {
-    if (force !== null) {
-      if (!this.state.slots.some((s) => s.id === force)) return player.conn.send({ t: 'error', message: 'No such force' });
-      if (this.players.some((p) => p !== player && p.slot === force)) return player.conn.send({ t: 'error', message: 'This force is taken' });
+  private limitReached = (p: Player) => this.forceLimit !== null && p.forces.length >= this.forceLimit;
+
+  /** Take a free force, or give back one of yours. Works in the lobby and in battle (take over a force whose player left). */
+  private takeForce(player: Player, force: string, take: boolean) {
+    if (!take) {
+      if (!player.forces.includes(force)) return;
+      player.forces = player.forces.filter((f) => f !== force);
+      if (!player.forces.length) this.ready.delete(player.token);
+      this.maybeResolve();
+      return this.broadcast();
     }
-    if (player.slot) this.ready.delete(player.slot);
-    player.slot = force;
-    if (force) this.lastSlot.set(player.token, force);
-    else this.lastSlot.delete(player.token);
-    player.conn.send({ t: 'welcome', slot: force });
-    this.maybeResolve();
+    const err = takeForceError(force, this.slotStatus(), player.forces, this.forceLimit);
+    if (err) return player.conn.send({ t: 'error', message: err });
+    if (player.forces.includes(force)) return;
+    player.forces.push(force);
+    // A player who already ended orders and takes another force has to look at its units first.
+    this.ready.delete(player.token);
+    this.maybeStart();
     this.broadcast();
+  }
+
+  /** Lobby -> battle once every force is taken. */
+  private maybeStart() {
+    if (this.phase !== 'lobby' || !allForcesTaken(this.slotStatus())) return;
+    this.phase = 'battle';
+    this.ready.clear();
   }
 
   private disconnect(conn: Connection) {
     const p = this.players.find((x) => x.conn === conn);
     if (!p) return;
     this.players = this.players.filter((x) => x !== p);
-    if (p.slot) this.ready.delete(p.slot);
+    if (p.forces.length) this.held.set(p.token, p.forces);
+    this.ready.delete(p.token);
     this.maybeResolve();
     this.broadcast();
   }
 
   private slotStatus(): SlotStatus[] {
     return this.state.slots.map((s) => {
-      const p = this.players.find((x) => x.slot === s.id);
-      return { id: s.id, name: s.name, player: p?.name ?? null, ready: this.ready.has(s.id) };
+      const p = this.players.find((x) => x.forces.includes(s.id));
+      return { id: s.id, name: s.name, player: p?.name ?? null, ready: !!p && this.ready.has(p.token) };
     });
   }
 
   private setOrder(player: Player, unitId: string, order: Order | null) {
-    if (this.state.status !== 'orders') return;
+    if (this.phase !== 'battle' || this.state.status !== 'orders') return;
     const unit = this.state.units.find((u) => u.id === unitId);
-    if (!unit || !canCommand(unit, player.slot, this.slotStatus())) {
+    if (!unit || !canCommand(unit, player.forces, this.slotStatus())) {
       return player.conn.send({ t: 'error', message: 'You cannot command this unit' });
     }
     if (order === null) {
@@ -125,9 +149,9 @@ export class BattleRoom {
 
   /** Standing orders (return fire, retreat): kept on the unit from turn to turn. */
   private setStance(player: Player, unitId: string, stance: Stance) {
-    if (this.state.status !== 'orders') return;
+    if (this.phase !== 'battle' || this.state.status !== 'orders') return;
     const unit = this.state.units.find((u) => u.id === unitId);
-    if (!unit || !canCommand(unit, player.slot, this.slotStatus())) {
+    if (!unit || !canCommand(unit, player.forces, this.slotStatus())) {
       return player.conn.send({ t: 'error', message: 'You cannot command this unit' });
     }
     unit.stance = normalizeStance(stance);
@@ -135,16 +159,17 @@ export class BattleRoom {
   }
 
   private setReady(player: Player, ready: boolean) {
-    if (!player.slot || this.state.status !== 'orders') return;
-    if (ready) this.ready.add(player.slot);
-    else this.ready.delete(player.slot);
+    if (!player.forces.length || this.phase !== 'battle' || this.state.status !== 'orders') return;
+    if (ready) this.ready.add(player.token);
+    else this.ready.delete(player.token);
     this.maybeResolve();
     this.broadcast();
   }
 
   private maybeResolve() {
-    const commanders = this.players.filter((p) => p.slot);
-    if (!commanders.length || !commanders.every((p) => this.ready.has(p.slot!))) return;
+    if (this.phase !== 'battle' || this.state.status !== 'orders') return;
+    const commanders = this.players.filter((p) => p.forces.length);
+    if (!commanders.length || !commanders.every((p) => this.ready.has(p.token))) return;
     this.state.orders = { ...this.state.orders, ...planMonsterOrders(this.state) };
     const before = this.state;
     const { state, events } = resolveTurn(before);
@@ -162,17 +187,12 @@ export class BattleRoom {
       this.scenario = res.scenario;
     }
     this.state = scenarioToState(this.scenario);
+    // Back to the lobby: everyone picks forces again (a new map may have other forces).
+    this.phase = 'lobby';
     this.ready.clear();
     this.history = [];
-    this.lastSlot.clear();
-    // Forces may differ on a new map: players keep a force with the same id, the rest take free ones in order.
-    const ids = new Set(this.state.slots.map((s) => s.id));
-    for (const p of this.players) if (p.slot && !ids.has(p.slot)) p.slot = null;
-    for (const p of this.players) {
-      if (!p.slot) p.slot = this.state.slots.find((s) => !this.players.some((x) => x.slot === s.id))?.id ?? null;
-      if (p.slot) this.lastSlot.set(p.token, p.slot);
-      p.conn.send({ t: 'welcome', slot: p.slot });
-    }
+    this.held.clear();
+    for (const p of this.players) p.forces = [];
     this.broadcast();
   }
 
@@ -180,7 +200,7 @@ export class BattleRoom {
     const slots = this.slotStatus();
     for (const p of this.players) {
       // Every player is on the players' side for now; spectators get the same view.
-      p.conn.send({ t: 'state', view: viewFor(this.state, 'players'), slots, history: this.history });
+      p.conn.send({ t: 'state', phase: this.phase, view: viewFor(this.state, 'players'), slots, myForces: p.forces, forceLimit: this.forceLimit, history: this.history });
     }
   }
 }

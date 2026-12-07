@@ -17,7 +17,9 @@ Production: `npm run build && npm start`, then open http://localhost:8080 (the s
 
 Single-file offline build: `npm run build:offline -w client` produces `client/dist-offline/wargame.html`. The server (`BattleRoom`) runs right inside the browser tab, with the same client code. Handy for quick tests without installing anything.
 
-To play together, open the game in a second incognito tab or another browser. Each player commands one force of the scenario (River Bridgehead has two); a new player gets the first free force, and anyone can switch to a free force by clicking it in the top bar (on a phone: Battalions tab, Forces). Forces nobody has taken can be commanded by any player, so solo play works. Each force's counters have their own tint.
+Every battle starts in the **lobby**: a sheet over the map with a card for each force of the scenario and an icon for each of its battalions. Click an icon, taken force or not, to see the battalion's properties; take free forces or give yours back. "View map" hides the sheet to look at the map, "Back to force selection" brings it back. The battle starts as soon as every force is taken, so a solo player simply takes them all. A player may hold any number of forces for now: the limit is one setting, `MAX_FORCES_PER_PLAYER` in `packages/engine/src/lobby.ts` (`null` = no limit), checked by the server and shown in the lobby. "New battle" and "Load map" go back to the lobby.
+
+To play together, open the game in a second incognito tab or another browser. A player who reloads the page gets their forces back. If a player leaves mid-battle, their force's units can be commanded by the others, and anyone may take that force in the top bar (on a phone: Battalions tab, Forces). Each force's counters have their own tint.
 
 **Load map** starts a new battle on a scenario file (`*.wgmap.json`) for everyone in the room; the server checks the file again. **New battle** restarts the current map.
 
@@ -49,7 +51,7 @@ The client detects the device on load (and on resize): a touch-first device (`po
 
 ## Scenarios and the map editor
 
-A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers and bridges on hex edges), player forces (one player commands one force), monsters and objectives. The format and its checks are in `packages/engine/src/scenarioFile.ts`, editing operations in `scenarioEdit.ts`; built-in scenarios live in `packages/engine/scenarios/`. Plan: [docs/map-editor-plan.md](docs/map-editor-plan.md).
+A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers and bridges on hex edges), player forces (players take them in the lobby), monsters and objectives. The format and its checks are in `packages/engine/src/scenarioFile.ts`, editing operations in `scenarioEdit.ts`; built-in scenarios live in `packages/engine/scenarios/`. Plan: [docs/map-editor-plan.md](docs/map-editor-plan.md).
 
 The **map editor** opens with the **Editor** button in the battle (or `#editor` at the end of the address):
 
@@ -82,5 +84,5 @@ Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit
 ## Not done yet
 
 - Breakthrough (tanks advancing into a vacated hex).
-- Rooms and a lobby: the server runs one battle for everyone; players take the "Commander 1/2" seats. A free seat's units can be commanded by any player, so solo play works.
+- Rooms: the server runs one battle (with its lobby) for everyone.
 - Saved games, accounts.

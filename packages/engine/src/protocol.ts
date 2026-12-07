@@ -8,8 +8,8 @@ export type ClientMessage =
   | { t: 'order'; unitId: string; order: Order | null }
   | { t: 'stance'; unitId: string; stance: Stance }
   | { t: 'ready'; ready: boolean }
-  /** Take a free force (one player = one force), or null to step out and watch. */
-  | { t: 'takeForce'; force: string | null }
+  /** Take a free force (take: true) or give one of yours back (take: false). A player may hold several, see lobby.ts. */
+  | { t: 'takeForce'; force: string; take: boolean }
   /** Start again; with a scenario, on that map (the server validates it). */
   | { t: 'restart'; scenario?: ScenarioFile };
 
@@ -18,6 +18,7 @@ export interface SlotStatus {
   name: string;
   /** Name of the connected player, or null if nobody holds the slot. */
   player: string | null;
+  /** The holder has ended orders for this turn. */
   ready: boolean;
 }
 
@@ -29,14 +30,17 @@ export interface TurnRecord {
   events: TurnEvent[];
 }
 
+/** lobby: players pick forces, no orders yet; the battle starts when every force is taken. */
+export type RoomPhase = 'lobby' | 'battle';
+
 export type ServerMessage =
-  | { t: 'welcome'; slot: string | null }
-  | { t: 'state'; view: GameView; slots: SlotStatus[]; history: TurnRecord[] }
+  /** myForces: forces this player holds (none = spectator). forceLimit: max forces per player, null = no limit. */
+  | { t: 'state'; phase: RoomPhase; view: GameView; slots: SlotStatus[]; myForces: string[]; forceLimit: number | null; history: TurnRecord[] }
   | { t: 'error'; message: string };
 
-/** A player commands their own slot's units, plus units of slots nobody has taken (so solo play works). */
-export const canCommand = (unit: { side: string; owner: string | null }, mySlot: string | null, slots: SlotStatus[]): boolean => {
-  if (!mySlot || unit.side !== 'players' || !unit.owner) return false;
-  if (unit.owner === mySlot) return true;
+/** A player commands their own forces' units, plus units of forces nobody holds now (a player left mid-battle). */
+export const canCommand = (unit: { side: string; owner: string | null }, myForces: string[], slots: SlotStatus[]): boolean => {
+  if (!myForces.length || unit.side !== 'players' || !unit.owner) return false;
+  if (myForces.includes(unit.owner)) return true;
   return !slots.find((s) => s.id === unit.owner)?.player;
 };

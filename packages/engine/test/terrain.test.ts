@@ -170,3 +170,9 @@ describe('overlays in scenario files', () => {
     expect(RIVER_BRIDGEHEAD.map.overlays?.road?.length).toBe(roads.size);
   });
 });
+
+describe('the test map', () => {
+  it('starts with every monster on the east half', () => {
+    for (const m of RIVER_BRIDGEHEAD.monsters) expect(m.at[0], m.type).toBeGreaterThanOrEqual(RIVER_BRIDGEHEAD.map.width / 2);
+  });
+});

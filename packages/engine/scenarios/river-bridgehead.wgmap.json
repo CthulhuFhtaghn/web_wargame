@@ -151,7 +151,6 @@
     { "type": "carapaceCrawlers", "at": [13, 3] },
     { "type": "carapaceCrawlers", "at": [13, 7] },
     { "type": "hermitTank", "at": [14, 6] },
-    { "type": "crawlers", "at": [3, 2] },
     { "type": "crawlers", "at": [14, 1] },
     { "type": "crawlers", "at": [14, 10] },
     { "type": "carapaceCrawlers", "at": [13, 9] },

@@ -1,18 +1,18 @@
 // Map editor: paint terrain, draw rivers and bridges on hex edges, place units of every force,
 // mark objectives, save and open scenario files, and start a test battle. Plan: docs/map-editor-plan.md.
 import {
-  RIVER_BRIDGEHEAD, STACK_LIMIT, UNIT_TYPES, addForce, addObjective, brushCells, cellToHex, changeForce, edgeKey,
-  edgeKeyToRef, fillTerrain, hasRiver, hexKey, hexToCell, moveUnit, newScenario, paintTerrain, parseHexKey, placeUnit, removeForce,
+  FORCE_TEMPLATES, FORCE_TEMPLATE_KINDS, RIVER_BRIDGEHEAD, STACK_LIMIT, UNIT_TYPES, addForce, addObjective, brushCells, cellToHex, changeForce, edgeKey,
+  edgeKeyToRef, fillTerrain, hasRiver, hexKey, hexToCell, moveUnit, newScenario, paintTerrain, parseHexKey, placeTemplate, placeUnit, removeForce,
   removeUnit, resizeMap, scenarioMapToGameMap, setRiver, terrainOf, toBattleVictory, toggleBridge, toggleObjectiveHex, unitAt,
   unitsIn, validateScenario, describeObjective,
-  type Cell, type EdgeRef, type Objective, type ScenarioFile, type Terrain, type Unit, type UnitOwner, type UnitRef,
+  type Cell, type EdgeRef, type Objective, type ScenarioFile, type TemplateLayout, type Terrain, type Unit, type UnitOwner, type UnitRef,
 } from '@wargame/engine';
 import { edgeAtPixel, edgeSegment, hexCorners, mapPixelSize, pixelToHex, symbolSvg } from '../map/hexdraw.ts';
 import { counterSvg, forceTint, hitAreasSvg, objectivesSvg, riversSvg, stackSvg, terrainSvg } from '../map/render.ts';
 import { MapViewport } from '../map/viewport.ts';
 import './editor.css';
 
-type Tool = 'terrain' | 'fill' | 'river' | 'bridge' | 'unit' | 'erase' | 'objective' | 'select' | 'pan';
+type Tool = 'terrain' | 'fill' | 'river' | 'bridge' | 'unit' | 'template' | 'erase' | 'objective' | 'select' | 'pan';
 
 const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = [
   { id: 'terrain', name: 'Terrain', hint: 'Paint hexes: click or drag.' },
@@ -20,6 +20,7 @@ const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = 
   { id: 'river', name: 'River', hint: 'Click near a hex side to add or remove a river; drag along the sides to draw one.' },
   { id: 'bridge', name: 'Bridge', hint: 'Click a river to add or remove a bridge.' },
   { id: 'unit', name: 'Units', hint: 'Click a hex to place the chosen unit.' },
+  { id: 'template', name: 'Templates', hint: 'Click a hex to place a whole ready-made force around it.' },
   { id: 'erase', name: 'Erase', hint: 'Click or drag over units to delete them.' },
   { id: 'objective', name: 'Objective', hint: 'Click hexes to add them to the chosen objective, or take them out.' },
   { id: 'select', name: 'Select', hint: 'Click a hex to see and edit it; drag a unit to move it.' },
@@ -78,6 +79,9 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
   let brush: 1 | 3 = 1;
   let placeOwner = doc.forces[0]?.id ?? 'monsters';
   let placeType = 'infantry';
+  let templateId = FORCE_TEMPLATES[0]?.id ?? '';
+  let templateTo = 'new';
+  let templateLayout: TemplateLayout = 'stack';
   let activeObjective = (doc.victory?.objectives ?? []).findIndex((o) => o.kind === 'hold' || o.kind === 'protect');
   let selectedCell: Cell | null = null;
   let selectedUnit: UnitRef | null = null;
@@ -211,6 +215,17 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
         if (phase === 'start') {
           const err = placeUnit(doc, ownerOf(placeOwner), placeType, c);
           if (err) toast(err);
+        }
+        break;
+      case 'template':
+        if (phase === 'start') {
+          const res = placeTemplate(doc, templateId, c, templateTo, templateLayout);
+          if ('error' in res) toast(res.error);
+          else {
+            const f = doc.forces.find((x) => x.id === res.force)!;
+            toast(`Placed ${f.units.length} units in force "${f.name}"`);
+            placeOwner = res.force;
+          }
         }
         break;
       case 'erase': {
@@ -363,6 +378,20 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
           <h3>Unit</h3><div class="ed-units">${types.map((t) => `<button data-type="${t.id}" class="${t.id === placeType ? 'active' : ''}"><svg viewBox="-14 -9 28 18" width="28" height="18">${symbolSvg(t.symbol)}</svg><span>${t.name}</span></button>`).join('')}</div>`;
         break;
       }
+      case 'template': {
+        if (templateTo !== 'new' && !doc.forces.some((f) => f.id === templateTo)) templateTo = 'new';
+        const icons = (units: string[]) => units.map((u) => `<svg viewBox="-14 -9 28 18" width="22" height="14">${symbolSvg(UNIT_TYPES[u].symbol)}</svg>`).join('');
+        o.innerHTML = FORCE_TEMPLATE_KINDS.map((k) => {
+          const list = FORCE_TEMPLATES.filter((t) => t.kind === k.id);
+          return list.length ? `<h3>${k.name}</h3><div class="ed-templates">${list.map((t) => `<button data-template="${t.id}" class="${t.id === templateId ? 'active' : ''}"
+            title="${esc(t.units.map((u) => UNIT_TYPES[u].name).join(', '))}"><span>${esc(t.name)}</span><span class="ed-tpl-icons">${icons(t.units)}</span></button>`).join('')}</div>` : '';
+        }).join('') + `
+          <h3>Place as</h3><div class="ed-grid">${[{ id: 'new', name: 'New force' }, ...doc.forces.map((f) => ({ id: f.id, name: f.name }))]
+            .map((f) => `<button data-template-to="${esc(f.id)}" class="${f.id === templateTo ? 'active' : ''}">${f.id === 'new' ? '+ ' : `<span class="force-dot" style="background:${forceTint(slots(), f.id)}"></span>`}${esc(f.name)}</button>`).join('')}</div>
+          <h3>Layout</h3><div class="ed-grid"><button data-template-layout="stack" class="${templateLayout === 'stack' ? 'active' : ''}">Stacked</button><button data-template-layout="spread" class="${templateLayout === 'spread' ? 'active' : ''}">One per hex</button></div>
+          <div class="muted ed-hint">Units fill the clicked hex first, then the nearest free hexes.</div>`;
+        break;
+      }
       case 'objective': {
         const list = (doc.victory?.objectives ?? []).map((ob, i) => ({ ob, i })).filter(({ ob }) => ob.kind === 'hold' || ob.kind === 'protect');
         o.innerHTML = `<h3>Objective to mark</h3>${list.length ? list.map(({ ob, i }) => `<button data-objective="${i}" class="ed-wide ${i === activeObjective ? 'active' : ''}">${esc(describeObjective(toBattleVictory({ objectives: [ob] }, []).objectives[0]))} · ${'hexes' in ob ? ob.hexes.length : 0} hex</button>`).join('') : '<div class="muted">No hold or protect objective yet: the first click adds a hold objective.</div>'}
@@ -478,6 +507,9 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     if (d.brush) { brush = Number(d.brush) as 1 | 3; return render(); }
     if (d.owner) { placeOwner = d.owner; return render(); }
     if (d.type) { placeType = d.type; return render(); }
+    if (d.template) { templateId = d.template; return render(); }
+    if (d.templateTo) { templateTo = d.templateTo; return render(); }
+    if (d.templateLayout) { templateLayout = d.templateLayout as TemplateLayout; return render(); }
     if (d.objective) { activeObjective = Number(d.objective); return render(); }
     if (d.addObjective) {
       change(() => { activeObjective = addObjective(doc, d.addObjective as Objective['kind']); });

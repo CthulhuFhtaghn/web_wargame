@@ -53,7 +53,7 @@ A battle starts from a scenario file (`*.wgmap.json`): map (terrain rows, rivers
 
 The **map editor** opens with the **Editor** button in the battle (or `#editor` at the end of the address):
 
-- Tools: **Terrain** (brush of 1 hex or hex + neighbours), **Fill**, **River** (click near a hex side, or drag along the sides), **Bridge** (on a river), **Units** (pick a force or Monsters, then a unit type), **Erase**, **Objective** (mark hexes of a hold / protect objective), **Select** (look at a hex, change a unit's force or HP, delete it, drag it to another hex).
+- Tools: **Terrain** (brush of 1 hex or hex + neighbours), **Fill**, **River** (click near a hex side, or drag along the sides), **Bridge** (on a river), **Units** (pick a force or Monsters, then a unit type), **Templates** (place a whole ready-made force at once: Infantry, Mechanized or Artillery groups, as a new force or added to an existing one, stacked or one unit per hex; templates are data in `packages/engine/src/forceTemplates.ts`), **Erase**, **Objective** (mark hexes of a hold / protect objective), **Select** (look at a hex, change a unit's force or HP, delete it, drag it to another hex).
 - Map tab: name, description, size (east/south sides grow or shrink), forces, turn limit and objectives. File tab: the list of problems that stop the map from being played, Open / Download / Copy JSON, the built-in map, a new empty map, and (online) "Play online on this map".
 - Undo / Redo (Ctrl+Z / Ctrl+Shift+Z). The draft is kept in the browser.
 - **Test battle** plays the map right in the tab (the server isn't involved); **Back to editor** returns to the draft.

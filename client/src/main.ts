@@ -1,7 +1,7 @@
 import {
   UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, OVERLAY_COVER, ROAD_MOVE_COST, CITY_VEHICLE_COVER, CITY_INFANTRY_CLOSE_COMBAT_BONUS, validateOrder, weaponsInRange,
-  canAttack, hasAbility, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
+  canAttack, hasAbility, visibleHexes, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
   type BattleObjective,
   type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
@@ -216,7 +216,8 @@ export function startBattle() {
     svg.setAttribute('width', String(w));
     svg.setAttribute('height', String(h));
     vp.fit(w, h, isMobile);
-    const visible = new Set(view.visible);
+    // During a replay the fog follows the units as the events play, not the end-of-turn state.
+    const visible = replay ? replay.visible : new Set(view.visible);
     const sel = selected();
     const selMine = !replay && sel && mine(sel) && canIssue();
     const reach = selMine ? reachFor(sel) : null;
@@ -260,11 +261,11 @@ export function startBattle() {
 
     // Units
     // Units: stacks are drawn fanned out, the selected unit on top.
-    const drawn = replay ? [...replay.units.values()] : view.units;
+    const drawn = replay ? [...replay.units.values()].filter((u) => replayOpacity(replay!, u) > 0) : view.units;
     const stacks = new Map<string, Unit[]>();
     for (const u of drawn) stacks.set(hexKey(u.pos), [...(stacks.get(hexKey(u.pos)) ?? []), u]);
     for (const here of stacks.values()) {
-      html += stackSvg(here, selectedId, (u, off) => counterSvg(u, u.id === selectedId, targets.has(u.id), off, replay?.at.get(u.id), replay?.opacity.get(u.id)));
+      html += stackSvg(here, selectedId, (u, off) => counterSvg(u, u.id === selectedId, targets.has(u.id), off, replay?.at.get(u.id), replay ? replayOpacity(replay, u) : undefined));
     }
 
     if (replay) html += replay.fx;
@@ -886,6 +887,10 @@ export function startBattle() {
     /** Pixel positions overriding hex positions (units in motion). */
     at: Map<string, { x: number; y: number }>;
     opacity: Map<string, number>;
+    /** Hexes our side sees right now in the replay (updated as units move or are removed). */
+    visible: Set<string>;
+    /** Units sliding between hexes: the hex being entered and how far along (0..1), for fading enemies in and out of the fog. */
+    entering: Map<string, { to: Hex; t: number }>;
     /** Extra SVG drawn on top of units for the current frame (lines, damage numbers). */
     fx: string;
     raf: number;
@@ -900,9 +905,39 @@ export function startBattle() {
     return `<text class="fl ${cls}" x="${p.x.toFixed(1)}" y="${(p.y - 26 + dy - 16 * t).toFixed(1)}" opacity="${op.toFixed(2)}">${text}</text>`;
   }
 
+  /**
+   * Hexes our side sees with the replay's units where they stand now. A unit keeps its vision until its counter is removed
+   * (the destroyed step), even if its hit points already dropped to 0 in the attack before.
+   */
+  function replayVision(units: Map<string, Unit>): Set<string> {
+    const own = [...units.values()].filter((u) => u.side === view!.side).map((u) => (u.hp > 0 ? u : { ...u, hp: 1 }));
+    return visibleHexes(view!.map, own, view!.side);
+  }
+
+  /** How opaque a unit's counter is in this replay frame: enemies show only inside our vision and fade in/out as they cross its edge. */
+  function replayOpacity(r: Replay, u: Unit): number {
+    const base = r.opacity.get(u.id) ?? 1;
+    if (u.side === view!.side) return base;
+    const here = r.visible.has(hexKey(u.pos));
+    const step = r.entering.get(u.id);
+    if (!step) return here ? base : 0;
+    const there = r.visible.has(hexKey(step.to));
+    if (here === there) return here ? base : 0;
+    return base * (there ? step.t : 1 - step.t);
+  }
+
   function startReplay(rec: TurnRecord) {
     stopReplay();
-    const r: Replay = { units: new Map(rec.start.map((u) => [u.id, structuredClone(u)])), at: new Map(), opacity: new Map(), fx: '', raf: 0 };
+    const units = new Map(rec.start.map((u) => [u.id, structuredClone(u)]));
+    const r: Replay = { units, at: new Map(), opacity: new Map(), visible: replayVision(units), entering: new Map(), fx: '', raf: 0 };
+    const seeAgain = () => { r.visible = replayVision(r.units); };
+    /** Slide a unit between two hexes; on arrival it stands in the new hex and our vision is recomputed. */
+    const slide = (id: string, from: Hex, to: Hex) => ({
+      frame: (t: number) => { r.at.set(id, lerp(hexCenter(from), hexCenter(to), ease(t))); r.entering.set(id, { to, t }); },
+      end: () => { const u = r.units.get(id); if (u) u.pos = to; r.at.delete(id); r.entering.delete(id); seeAgain(); },
+    });
+    /** Is this unit's counter on screen now (hidden enemies get no floating text that would give them away)? */
+    const shown = (id: string) => { const u = r.units.get(id); return !!u && replayOpacity(r, u) > 0; };
     const posOf = (id: string) => r.at.get(id) ?? (r.units.get(id) ? hexCenter(r.units.get(id)!.pos) : null);
     const steps: Step[] = [];
 
@@ -913,11 +948,7 @@ export function startBattle() {
           for (const h of e.path) {
             const from = prev;
             prev = h;
-            steps.push({
-              dur: 230, caption: `${label(e.unitId)}: moving`,
-              frame: (t) => r.at.set(e.unitId, lerp(hexCenter(from), hexCenter(h), ease(t))),
-              end: () => { const u = r.units.get(e.unitId); if (u) u.pos = h; r.at.delete(e.unitId); },
-            });
+            steps.push({ dur: 230, caption: `${label(e.unitId)}: moving`, ...slide(e.unitId, from, h) });
           }
           steps.push({ dur: 150, caption: `${label(e.unitId)}: moving` });
           break;
@@ -925,15 +956,14 @@ export function startBattle() {
         case 'moveBlocked':
           steps.push({
             dur: 700, caption: `${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}`,
-            frame: (t) => { const p = posOf(e.unitId); r.fx = p ? floater(p, 'stop', 'fl-stop', t) : ''; },
+            frame: (t) => { const p = shown(e.unitId) ? posOf(e.unitId) : null; r.fx = p ? floater(p, 'stop', 'fl-stop', t) : ''; },
           });
           break;
         case 'advance':
         case 'retreat': {
           steps.push({
             dur: 400, caption: `${label(e.unitId)}: ${e.type === 'advance' ? 'advances into the captured hex' : 'retreats after losses'}`,
-            frame: (t) => r.at.set(e.unitId, lerp(hexCenter(e.from), hexCenter(e.to), ease(t))),
-            end: () => { const u = r.units.get(e.unitId); if (u) u.pos = e.to; r.at.delete(e.unitId); },
+            ...slide(e.unitId, e.from, e.to),
           });
           break;
         }
@@ -961,7 +991,7 @@ export function startBattle() {
                 if (!applied) { applied = true; const u = r.units.get(e.targetId); if (u) u.hp = Math.max(0, u.hp - e.damage); }
                 fx += `<circle class="burst" cx="${b.x}" cy="${b.y}" r="${(8 + 18 * tt).toFixed(1)}" opacity="${(1 - tt).toFixed(2)}"/>`;
                 fx += floater(b, e.damage > 0 ? `−${e.damage}` : 'miss', e.damage > 0 ? 'fl-dmg' : 'fl-miss', tt);
-                if (e.damage > 0) fx += floater(a, `dealt ${e.damage}`, 'fl-dealt', tt, -4);
+                if (e.damage > 0 && shown(e.attackerId)) fx += floater(a, `dealt ${e.damage}`, 'fl-dealt', tt, -4);
               }
               r.fx = fx;
             },
@@ -976,14 +1006,14 @@ export function startBattle() {
         case 'attackFailed':
           steps.push({
             dur: 700, caption: `${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}`,
-            frame: (t) => { const p = posOf(e.attackerId); r.fx = p ? floater(p, 'no target', 'fl-stop', t) : ''; },
+            frame: (t) => { const p = shown(e.attackerId) ? posOf(e.attackerId) : null; r.fx = p ? floater(p, 'no target', 'fl-stop', t) : ''; },
           });
           break;
         case 'destroyed':
           steps.push({
             dur: 900, caption: `${label(e.unitId)}: destroyed`,
-            frame: (t) => { r.opacity.set(e.unitId, 1 - t); const p = posOf(e.unitId); r.fx = p ? floater(p, 'destroyed', 'fl-dmg', t) : ''; },
-            end: () => { r.units.delete(e.unitId); r.fx = ''; },
+            frame: (t) => { r.opacity.set(e.unitId, 1 - t); const p = shown(e.unitId) ? posOf(e.unitId) : null; r.fx = p ? floater(p, 'destroyed', 'fl-dmg', t) : ''; },
+            end: () => { r.units.delete(e.unitId); r.fx = ''; seeAgain(); },
           });
           break;
       }

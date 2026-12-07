@@ -1,6 +1,6 @@
 // Editing operations on a scenario file, used by the map editor. They change the scenario in place
 // (the editor keeps undo snapshots) and return what happened, or an error text to show.
-import { STACK_LIMIT, UNIT_TYPES, type Terrain } from './data.ts';
+import { OVERLAYS, STACK_LIMIT, UNIT_TYPES, type Overlay, type Terrain } from './data.ts';
 import { forceTemplate } from './forceTemplates.ts';
 import { hexKey, neighbors } from './hex.ts';
 import {
@@ -34,7 +34,30 @@ export const paintTerrain = (s: ScenarioFile, c: Cell, t: Terrain): boolean => {
   const [col, row] = c;
   const line = s.map.terrain[row];
   s.map.terrain[row] = line.slice(0, col) + TERRAIN_CHAR[t] + line.slice(col + 1);
+  // Nothing stands on water: roads, fortifications and villages there go away.
+  if (t === 'water') for (const o of OVERLAYS) setOverlay(s, c, o, false);
   return true;
+};
+
+// ---------- Overlays (roads, fortifications, villages) ----------
+
+export const hasOverlayAt = (s: ScenarioFile, c: Cell, o: Overlay) => !!s.map.overlays?.[o]?.some((x) => sameCell(x, c));
+export const overlaysOf = (s: ScenarioFile, c: Cell): Overlay[] => OVERLAYS.filter((o) => hasOverlayAt(s, c, o));
+
+/** Put an overlay on a hex or take it off. Returns an error text, or null (also when nothing changed). */
+export const setOverlay = (s: ScenarioFile, c: Cell, o: Overlay, on: boolean): string | null => {
+  if (!cellOnMap(s, c)) return 'Off the map';
+  if (hasOverlayAt(s, c, o) === on) return null;
+  if (on) {
+    if (terrainOf(s, c) === 'water') return `No ${o} on water`;
+    ((s.map.overlays ??= {})[o] ??= []).push([c[0], c[1]]);
+  } else {
+    const list = s.map.overlays![o]!.filter((x) => !sameCell(x, c));
+    if (list.length) s.map.overlays![o] = list;
+    else delete s.map.overlays![o];
+    if (!Object.keys(s.map.overlays!).length) delete s.map.overlays;
+  }
+  return null;
 };
 
 /** The hex and its six neighbours (brush size 3), clipped to the map. */
@@ -288,6 +311,14 @@ export const resizeMap = (s: ScenarioFile, width: number, height: number, fill: 
   };
   s.map.rivers = s.map.rivers.filter(edgeInside);
   s.map.bridges = s.map.bridges.filter(edgeInside);
+  for (const o of OVERLAYS) {
+    const list = s.map.overlays?.[o];
+    if (!list) continue;
+    const kept = list.filter(inside);
+    if (kept.length) s.map.overlays![o] = kept;
+    else delete s.map.overlays![o];
+  }
+  if (s.map.overlays && !Object.keys(s.map.overlays).length) delete s.map.overlays;
   let removed = 0;
   for (const f of s.forces) { const before = f.units.length; f.units = f.units.filter((u) => inside(u.at)); removed += before - f.units.length; }
   const before = s.monsters.length;

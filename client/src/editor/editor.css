@@ -6,6 +6,8 @@
 button.sw { border-width: 2px; }
 button.sw.t-plain { background: #56703f; } button.sw.t-forest { background: #2f4d27; }
 button.sw.t-hills { background: #6e5d3c; } button.sw.t-water { background: #2d5878; }
+button.sw.t-city { background: #66655f; } button.sw.t-swamp { background: #4a5d47; }
+button.sw.o-road { background: #8a7550; } button.sw.o-fortification { background: #4b3c2a; } button.sw.o-village { background: #7a6a4e; }
 button.sw.active { border-color: var(--gold); color: #fff; font-weight: 600; }
 .ed-units { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .ed-units button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px; }

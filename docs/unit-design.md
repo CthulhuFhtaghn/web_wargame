@@ -22,7 +22,7 @@ P_{hit} = \frac{accuracy}{accuracy + resistance}
 resistance = defence + terrain\ cover + defend\ order + range\ penalty
 ```
 
-Terrain cover: forest +30, hills +20, open 0.
+Terrain cover: forest +30, hills +20, city +20 (vehicles −10 instead), swamp 0, open 0. Overlays add to it: fortification +20, village +10, road 0. Player foot units get +10 accuracy in close combat in a city.
 
 **Rivers.** Rivers run along hex edges, not through hexes. Crossing a river edge costs +1 MP; vehicles (Can't Cross Rivers) may cross only by a bridge. A bridge removes the extra MP and lowers the assault penalty. Major (impassable) rivers are not in the game yet.
 
@@ -31,7 +31,7 @@ Terrain cover: forest +30, hills +20, open 0.
 - River penalty: +20 when the target is **assaulted** across a river edge without a bridge, +10 when assaulted over a bridge. Ordinary fire is never affected.
 
 **Line of sight.** Traced from hex centre to hex centre; only the hexes in between matter (a unit in a forest can be seen, the forest gives it cover).
-- Forest blocks, unless the observer or the target is on hills.
+- Forest, city and village block, unless the observer or the target is on hills.
 - Hills block, unless both the observer and the target are on hills.
 - A line exactly along a hex edge is blocked only if both hexes beside it block. Adjacent hexes always see each other.
 - A side sees a hex if any of its units has it within vision range and in line of sight. Direct fire needs the shooter's own line of sight; Indirect Fire needs only that the side sees the target.

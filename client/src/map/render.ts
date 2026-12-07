@@ -1,6 +1,6 @@
 // SVG drawing of the map, shared by the battle screen and the map editor. Pure functions: they take
 // the data to draw and return SVG markup.
-import { parseHexKey, unitType, type BattleVictory, type GameMap, type Hex, type PlayerSlot, type Unit } from '@wargame/engine';
+import { neighbors, parseHexKey, unitType, type BattleVictory, type GameMap, type Hex, type PlayerSlot, type Unit } from '@wargame/engine';
 import { edgeSegment, hexCenter, hexCorners, symbolSvg } from './hexdraw.ts';
 
 /** Each player force gets its own tint of the players' counter colour, by its place in the scenario. */
@@ -21,6 +21,22 @@ const hillsDeco = (h: Hex) => {
   return `<path d="M${x - 16},${y + 8} q8,-14 16,0 q8,-12 16,0" fill="none" stroke="#5d5136" stroke-width="2" pointer-events="none"/>`;
 };
 
+const cityDeco = (h: Hex) => {
+  const { x, y } = hexCenter(h);
+  // Blocks of houses along a grid of streets.
+  return [[-17, -14, 10, 9], [-4, -16, 12, 11], [10, -10, 9, 10], [-19, 0, 12, 10], [-3, 0, 9, 8], [9, 4, 11, 9], [-8, 12, 13, 7]]
+    .map(([dx, dy, w, hh]) => `<rect class="city-block" x="${x + dx}" y="${y + dy}" width="${w}" height="${hh}"/>`)
+    .join('');
+};
+const swampDeco = (h: Hex) => {
+  const { x, y } = hexCenter(h);
+  // Pools of water and tufts of reeds.
+  return `<ellipse class="swamp-pool" cx="${x - 7}" cy="${y + 6}" rx="10" ry="4"/><ellipse class="swamp-pool" cx="${x + 10}" cy="${y - 7}" rx="8" ry="3"/>` +
+    [[-12, -6], [4, 2], [14, 10], [-2, -14]]
+      .map(([dx, dy]) => `<path class="swamp-reed" d="M${x + dx - 4},${y + dy} l2,-6 M${x + dx},${y + dy} v-7 M${x + dx + 4},${y + dy} l-2,-6"/>`)
+      .join('');
+};
+
 /** Terrain fill and decorations. */
 export const terrainSvg = (map: GameMap) => {
   let s = '';
@@ -29,8 +45,50 @@ export const terrainSvg = (map: GameMap) => {
     s += `<polygon class="hex t-${terrain}" points="${hexCorners(hex)}"/>`;
     if (terrain === 'forest') s += forestDeco(hex);
     if (terrain === 'hills') s += hillsDeco(hex);
+    if (terrain === 'city') s += cityDeco(hex);
+    if (terrain === 'swamp') s += swampDeco(hex);
   }
   return s;
+};
+
+const villageDeco = (h: Hex) => {
+  const { x, y } = hexCenter(h);
+  // A few houses with pitched roofs, around the hex centre (a road through it stays visible).
+  return [[-15, -10], [9, -13], [-12, 11], [12, 8]]
+    .map(([dx, dy]) => `<path class="village-house" d="M${x + dx - 5},${y + dy + 4} v-5 l5,-4 l5,4 v5 z"/>`)
+    .join('');
+};
+
+const fortDeco = (h: Hex) => {
+  // A zig-zag trench line just inside the hex border.
+  const { x, y } = hexCenter(h);
+  const pts: string[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const a = (Math.PI / 180) * (15 * i - 30);
+    const r = i % 2 ? 23 : 27;
+    pts.push(`${(x + r * Math.cos(a)).toFixed(1)},${(y + r * Math.sin(a)).toFixed(1)}`);
+  }
+  return `<polyline class="fort-line" points="${pts.join(' ')}"/>`;
+};
+
+/** Overlay layer: roads (joined to neighbouring road hexes), villages and fortifications. Drawn under rivers and bridges. */
+export const overlaysSvg = (map: GameMap) => {
+  let roads = '', sites = '';
+  const roadAt = (k: string) => !!map.overlays?.[k]?.includes('road');
+  for (const [k, list] of Object.entries(map.overlays ?? {})) {
+    const hex = parseHexKey(k);
+    const c = hexCenter(hex);
+    if (list.includes('road')) {
+      const links = neighbors(hex).filter((n) => roadAt(`${n.q},${n.r}`));
+      // Each link goes to the shared edge's middle, so the two halves meet; a lone road hex gets a short stub.
+      roads += links.length
+        ? links.map((n) => { const d = hexCenter(n); return `M${c.x.toFixed(1)},${c.y.toFixed(1)} L${((c.x + d.x) / 2).toFixed(1)},${((c.y + d.y) / 2).toFixed(1)}`; }).join(' ') + ' '
+        : `M${(c.x - 12).toFixed(1)},${c.y.toFixed(1)} h24 `;
+    }
+    if (list.includes('village')) sites += villageDeco(hex);
+    if (list.includes('fortification')) sites += fortDeco(hex);
+  }
+  return (roads ? `<path class="road-edge" d="${roads}"/><path class="road" d="${roads}"/>` : '') + sites;
 };
 
 const line = (cls: string, a: { x: number; y: number }, b: { x: number; y: number }) =>

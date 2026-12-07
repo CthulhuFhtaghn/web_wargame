@@ -5,7 +5,7 @@ import type { GameMap } from './types.ts';
  * Line of sight, hex-wargame style.
  * The line runs from hex centre to hex centre; only the hexes strictly between the two ends matter
  * (a unit in a forest can be seen, the forest only gives it cover).
- * - Forest blocks, unless one of the two ends is on hills (they see over the trees).
+ * - Forest, city and village block, unless one of the two ends is on hills (they see over them).
  * - Hills block, unless both ends are on hills.
  * - A line that runs exactly along a hex edge is blocked only if it is blocked on both sides of that edge.
  * - Adjacent hexes always see each other.
@@ -39,9 +39,9 @@ export const hasLineOfSight = (map: GameMap, a: Hex, b: Hex): boolean => {
   const highA = onHills(map, a), highB = onHills(map, b);
   const blocks = (h: Hex) => {
     const t = map.tiles[hexKey(h)];
-    if (t === 'forest') return !highA && !highB;
-    if (t === 'hills') return !(highA && highB);
-    return false;
+    if (t === 'hills' && !(highA && highB)) return true;
+    const tall = t === 'forest' || t === 'city' || !!map.overlays?.[hexKey(h)]?.includes('village');
+    return tall && !highA && !highB;
   };
   const clear = (nudge: number) => !lineBetween(a, b, nudge).some(blocks);
   return clear(1e-6) || clear(-1e-6);

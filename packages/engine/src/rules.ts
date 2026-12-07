@@ -1,7 +1,8 @@
 import { edgeKey, hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
 import {
-  BRIDGE_ASSAULT_PENALTY, DEFEND_BONUS, HEAVY_ARMOR, MOVE_COST, RANGE_PENALTY_PER_HEX, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
-  type Ability, type Side, type UnitType, type WeaponProfile,
+  BRIDGE_ASSAULT_PENALTY, CITY_INFANTRY_CLOSE_COMBAT_BONUS, CITY_VEHICLE_COVER, DEFEND_BONUS, HEAVY_ARMOR, MOVE_COST, OVERLAY_COVER, RANGE_PENALTY_PER_HEX,
+  RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, ROAD_MOVE_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
+  type Ability, type Overlay, type Side, type UnitType, type WeaponProfile,
 } from './data.ts';
 import type { GameMap, Order, ReturnFireMode, Stance, Unit } from './types.ts';
 import { hasLineOfSight } from './los.ts';
@@ -69,6 +70,19 @@ export const terrainAt = (map: GameMap, h: Hex) => map.tiles[hexKey(h)];
 
 export const onMap = (map: GameMap, h: Hex) => map.tiles[hexKey(h)] !== undefined;
 
+/** Overlays in a hex (roads, fortifications, villages). */
+export const overlaysAt = (map: GameMap, h: Hex): Overlay[] => map.overlays?.[hexKey(h)] ?? [];
+export const hasOverlay = (map: GameMap, h: Hex, o: Overlay) => overlaysAt(map, h).includes(o);
+
+export const isVehicle = (u: Unit) => unitType(u).moveType !== 'foot';
+
+/** Cover a unit gets in its hex: terrain (vehicles in a city get CITY_VEHICLE_COVER instead) plus overlays. */
+export const coverFor = (map: GameMap, u: Unit, at: Hex = u.pos): number => {
+  const t = terrainAt(map, at);
+  const base = t === 'city' && isVehicle(u) ? CITY_VEHICLE_COVER : TERRAIN_COVER[t] ?? 0;
+  return base + overlaysAt(map, at).reduce((sum, o) => sum + OVERLAY_COVER[o], 0);
+};
+
 // ---------- Visibility ----------
 
 /** Can a unit at `from` with this vision see hex `h`: in range and with a clear line of sight. */
@@ -124,7 +138,8 @@ export const crossesRiver = (map: GameMap, a: Hex, b: Hex): boolean => {
 export const stepCost = (map: GameMap, unit: Unit, from: Hex, to: Hex): number => {
   const terrain = terrainAt(map, to);
   if (!terrain) return Infinity;
-  let cost = MOVE_COST[terrain][unitType(unit).moveType];
+  // Along a road (both hexes have one) the terrain doesn't matter: a road through a swamp takes vehicles across.
+  let cost = hasOverlay(map, from, 'road') && hasOverlay(map, to, 'road') ? ROAD_MOVE_COST : MOVE_COST[terrain][unitType(unit).moveType];
   if (crossesRiver(map, from, to)) {
     if (hasAbility(unit, 'cantCrossRivers')) return Infinity;
     cost += RIVER_CROSSING_COST;
@@ -195,7 +210,10 @@ export const whyCantStep = (map: GameMap, units: Unit[], mover: Unit, to: Hex): 
   const others = units.filter((u) => u.hp > 0 && u.id !== mover.id);
   if (others.some((u) => u.side !== mover.side && hexKey(u.pos) === k)) return null;
   const cost = stepCost(map, mover, mover.pos, to);
-  if (!Number.isFinite(cost)) return crossesRiver(map, mover.pos, to) ? 'Vehicles cross rivers only by a bridge' : "This unit can't enter that terrain";
+  if (!Number.isFinite(cost)) {
+    if (crossesRiver(map, mover.pos, to) && hasAbility(mover, 'cantCrossRivers')) return 'Vehicles cross rivers only by a bridge';
+    return terrain === 'swamp' && isVehicle(mover) ? 'Vehicles cross a swamp only by road' : "This unit can't enter that terrain";
+  }
   if ((friendlyCounts(others, mover.side).get(k) ?? 0) >= STACK_LIMIT[terrain]) return 'That hex is full';
   const zoc = zocHexes(units, mover.side);
   if (zoc.has(hexKey(mover.pos)) && zoc.has(k) && !hasAbility(mover, 'disengage'))
@@ -224,6 +242,8 @@ export interface ShotContext {
   targetDefending: boolean;
   /** Assault across a river edge: full penalty without a bridge, a smaller one over a bridge. */
   riverPenalty?: number;
+  /** Added to the weapon's accuracy (infantry close combat in a city). */
+  accuracyBonus?: number;
 }
 
 export const riverAssaultPenalty = (map: GameMap, a: Hex, b: Hex): number => {
@@ -232,14 +252,21 @@ export const riverAssaultPenalty = (map: GameMap, a: Hex, b: Hex): number => {
   return map.bridges.includes(e) ? BRIDGE_ASSAULT_PENALTY : RIVER_ASSAULT_PENALTY;
 };
 
-export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDefending: boolean, assault = false): ShotContext => {
+/**
+ * `assault`: the attacker assaults (river penalty applies). `closeCombat`: an assault or fire back at one;
+ * player foot units fight better at close quarters in a city.
+ */
+export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDefending: boolean, assault = false, closeCombat = assault): ShotContext => {
   const distance = hexDistance(attacker.pos, target.pos);
+  const inCity = terrainAt(map, attacker.pos) === 'city' || terrainAt(map, target.pos) === 'city';
+  const urbanFighter = closeCombat && distance === 1 && inCity && attacker.side === 'players' && !isVehicle(attacker);
   return {
     distance,
-    targetTerrainCover: TERRAIN_COVER[terrainAt(map, target.pos)],
+    targetTerrainCover: coverFor(map, target),
     targetDefending,
     // The river only hampers an assault across it, not fire.
     riverPenalty: assault && distance === 1 ? riverAssaultPenalty(map, attacker.pos, target.pos) : 0,
+    ...(urbanFighter ? { accuracyBonus: CITY_INFANTRY_CLOSE_COMBAT_BONUS } : {}),
   };
 };
 
@@ -250,7 +277,9 @@ export const hitChance = (w: WeaponProfile, target: Unit, ctx: ShotContext): num
     (ctx.targetDefending ? DEFEND_BONUS : 0) +
     RANGE_PENALTY_PER_HEX * Math.max(0, ctx.distance - 1) +
     (ctx.riverPenalty ?? 0);
-  return w.accuracy / (w.accuracy + resistance);
+  const accuracy = w.accuracy + (ctx.accuracyBonus ?? 0);
+  // Negative cover (a vehicle in a city) can't push the chance past certainty.
+  return accuracy / (accuracy + Math.max(1, resistance));
 };
 
 /** Chance (0..1) that armor ignores a hit. */
@@ -266,7 +295,7 @@ export const damagePerHit = (w: WeaponProfile, target: Unit): number => Math.min
  */
 export const expectedDamage = (attacker: Unit, target: Unit, map: GameMap, targetDefending: boolean, assault = false, returnFire = false): number => {
   const distance = hexDistance(attacker.pos, target.pos);
-  const ctx = shotContext(map, attacker, target, targetDefending, assault);
+  const ctx = shotContext(map, attacker, target, targetDefending, assault, assault || returnFire);
   return weaponsInRange(attacker, distance, assault || returnFire).reduce((sum, { weapon, count }) => {
     const p = hitChance(weapon, target, ctx);
     const pHit = assault ? 1 - (1 - p) ** 2 : p;

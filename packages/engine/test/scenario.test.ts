@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  RIVER_BRIDGEHEAD, createDemoBattle, edgeKey, edgeKeyToRef, edgeRefToKey, gameMapToScenarioMap, offsetToAxial,
+  FORCE_TEMPLATES, RIVER_BRIDGEHEAD, createDemoBattle, edgeKey, edgeKeyToRef, edgeRefToKey, gameMapToScenarioMap, offsetToAxial,
   scenarioMapToGameMap, scenarioToState, validateScenario, type ScenarioFile,
 } from '../src/index.ts';
 
@@ -34,8 +34,16 @@ describe('scenario files', () => {
     const s = createDemoBattle(1);
     expect(s.map.width).toBe(16);
     expect(s.map.bridges).toHaveLength(2);
-    expect(s.slots.map((x) => x.id)).toEqual(['alpha', 'bravo']);
-    expect(s.units.filter((u) => u.side === 'players')).toHaveLength(9);
+    // Every player force is one of the force templates, unit for unit.
+    expect(RIVER_BRIDGEHEAD.forces).toHaveLength(FORCE_TEMPLATES.length);
+    for (const f of RIVER_BRIDGEHEAD.forces) {
+      const t = FORCE_TEMPLATES.find((x) => x.name === f.name);
+      expect(t, f.name).toBeDefined();
+      expect(f.units.map((u) => u.type).sort()).toEqual([...t!.units].sort());
+    }
+    // It shows every terrain and overlay.
+    expect(new Set(Object.values(s.map.tiles))).toEqual(new Set(['plain', 'forest', 'hills', 'city', 'swamp']));
+    expect(new Set(Object.values(s.map.overlays).flat())).toEqual(new Set(['road', 'fortification', 'village']));
   });
 
   it('edges have one canonical spelling and survive a round trip', () => {

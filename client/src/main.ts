@@ -1,7 +1,7 @@
 import {
-  UNIT_TYPES, canCommand, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
+  UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
-  canAttack, hasAbility, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
+  canAttack, hasAbility, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
   type BattleObjective,
   type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
@@ -16,7 +16,12 @@ export function startBattle() {
   // ---------- Client state (never authoritative: the server decides) ----------
   let view: GameView | null = null;
   let slots: SlotStatus[] = [];
-  let mySlot: string | null = null;
+  /** Forces this player holds (none = spectator). */
+  let myForces: string[] = [];
+  /** lobby: players pick forces before the battle; the battle starts once every force is taken. */
+  let phase: RoomPhase = 'lobby';
+  /** Max forces per player (null = no limit), set on the server, see MAX_FORCES_PER_PLAYER. */
+  let forceLimit: number | null = null;
   let history: TurnRecord[] = [];
   const lastRecord = () => history[history.length - 1] as TurnRecord | undefined;
   let selectedId: string | null = null;
@@ -73,14 +78,14 @@ export function startBattle() {
 
   function onServerMessage(m: ServerMessage) {
     switch (m.t) {
-      case 'welcome':
-        mySlot = m.slot;
-        break;
-      case 'state':
+      case 'state': {
         // A new map (restart with another scenario): fit it to the screen again.
         if (view && (view.map.width !== m.view.map.width || view.map.height !== m.view.map.height || view.name !== m.view.name)) vp.refit();
         view = m.view;
         slots = m.slots;
+        myForces = m.myForces;
+        forceLimit = m.forceLimit;
+        if (m.phase !== phase) enterPhase(m.phase);
         const newTurns = historyLoaded && m.history.length > history.length;
         history = m.history;
         historyLoaded = true;
@@ -90,6 +95,7 @@ export function startBattle() {
         if (selectedId && !view.units.some((u) => u.id === selectedId)) selectUnit(null);
         render();
         break;
+      }
       case 'error':
         toast(m.message);
         break;
@@ -144,9 +150,10 @@ export function startBattle() {
   const unitsAt = (k: string) => view?.units.filter((u) => hexKey(u.pos) === k) ?? [];
   /** The unit drawn on top of a stack: the selected one if it is there, otherwise the last one. */
   const topUnitAt = (k: string) => { const here = unitsAt(k); return here.find((u) => u.id === selectedId) ?? here[here.length - 1]; };
-  const mine = (u: Unit) => canCommand(u, mySlot, slots);
-  const myReady = () => !!slots.find((s) => s.id === mySlot)?.ready;
-  const canIssue = () => !!view && view.status === 'orders' && !myReady();
+  /** In the lobby only units of forces I hold are mine; in battle also those of forces whose player left. */
+  const mine = (u: Unit) => (phase === 'battle' ? canCommand(u, myForces, slots) : !!u.owner && myForces.includes(u.owner));
+  const myReady = () => slots.some((s) => myForces.includes(s.id) && s.ready);
+  const canIssue = () => !!view && phase === 'battle' && view.status === 'orders' && !myReady();
   const selected = () => (selectedId ? unitById(selectedId) : undefined);
   const label = (id: string) => {
     const u = knownUnits.get(id);
@@ -545,6 +552,27 @@ export function startBattle() {
     el.querySelectorAll<HTMLElement>('.unit-row').forEach((row) => row.addEventListener('click', () => { selectUnit(row.dataset.id!); render(); }));
   }
 
+  const ABILITY_NAME: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault" };
+
+  /** HP, stats, weapons and abilities of a unit (Selected panel and the lobby). */
+  function unitStatsHtml(u: Unit) {
+    const t = unitType(u);
+    const weapons = currentWeapons(u)
+      .map(({ weapon, count, max }) => `<tr><td>${weapon.name}</td><td>${count}/${max}</td><td>${weapon.minRange > 1 ? weapon.minRange + '–' : ''}${weapon.maxRange}</td><td>${weapon.accuracy}</td><td>${weapon.penetration}</td><td>${weapon.damage}</td></tr>`)
+      .join('');
+    return `<div class="hpbar"><div style="width:${(100 * u.hp) / t.hp}%"></div></div><div class="muted">HP ${u.hp} / ${t.hp}</div>
+      <div class="stats">
+        <div class="stat"><b>${t.mp}</b><span>MP (${t.moveType})</span></div>
+        <div class="stat"><b>${t.armor || '—'}</b><span>armor</span></div>
+        <div class="stat"><b>${t.defence}</b><span>defence</span></div>
+        <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
+        <div class="stat"><b>${t.vision}</b><span>vision</span></div>
+        <div class="stat"><b>${TERRAIN_NAME[view!.map.tiles[hexKey(u.pos)]]} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view!.map, u.pos)}</b><span>terrain · units in hex</span></div>
+      </div>
+      <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
+      ${t.abilities.map((a) => `<span class="abil">${ABILITY_NAME[a]}</span>`).join('')}`;
+  }
+
   function renderUnitPanel() {
     const el = $('unit-panel');
     const u = selected();
@@ -555,25 +583,11 @@ export function startBattle() {
     }
     const t = unitType(u);
     const own = u.side === view.side;
-    const weapons = currentWeapons(u)
-      .map(({ weapon, count, max }) => `<tr><td>${weapon.name}</td><td>${count}/${max}</td><td>${weapon.minRange > 1 ? weapon.minRange + '–' : ''}${weapon.maxRange}</td><td>${weapon.accuracy}</td><td>${weapon.penetration}</td><td>${weapon.damage}</td></tr>`)
-      .join('');
-    const abilityName: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault" };
     const slot = slots.find((s) => s.id === u.owner);
-    let html = `<h3>${own ? (mine(u) ? 'Your battalion' : 'Ally: ' + (slot?.player ?? slot?.name)) : 'Enemy'}</h3>
+    let html = `<h3>${own ? (mine(u) ? 'Your battalion' : slot?.player ? 'Ally: ' + slot.player : 'Free force') : 'Enemy'}</h3>
       <h2>${label(u.id)}</h2>
       <div class="muted">${t.name}${slot && own ? ' · ' + slot.name : ''}</div>
-      <div class="hpbar"><div style="width:${(100 * u.hp) / t.hp}%"></div></div><div class="muted">HP ${u.hp} / ${t.hp}</div>
-      <div class="stats">
-        <div class="stat"><b>${t.mp}</b><span>MP (${t.moveType})</span></div>
-        <div class="stat"><b>${t.armor || '—'}</b><span>armor</span></div>
-        <div class="stat"><b>${t.defence}</b><span>defence</span></div>
-        <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
-        <div class="stat"><b>${t.vision}</b><span>vision</span></div>
-        <div class="stat"><b>${TERRAIN_NAME[view.map.tiles[hexKey(u.pos)]]} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view.map, u.pos)}</b><span>terrain · units in hex</span></div>
-      </div>
-      <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
-      ${t.abilities.map((a) => `<span class="abil">${abilityName[a]}</span>`).join('')}`;
+      ${unitStatsHtml(u)}`;
 
     if (own) {
       const o = view.orders[u.id];
@@ -682,28 +696,33 @@ export function startBattle() {
   function renderTopbar() {
     if (!view) return;
     const limit = view.victory.turnLimit ? ` / ${view.victory.turnLimit}` : '';
-    $('turn').textContent = isMobile ? `Turn ${view.turn}${limit}` : `· turn ${view.turn}${limit}`;
+    $('turn').textContent = phase === 'lobby' ? (isMobile ? 'Choose forces' : '· choosing forces') : isMobile ? `Turn ${view.turn}${limit}` : `· turn ${view.turn}${limit}`;
     $('slots').innerHTML = slots
       .map((s) => {
-        const free = !s.player;
-        return `<span class="chip ${s.id === mySlot ? 'me' : ''} ${s.ready ? 'ready' : ''} ${free ? 'free' : ''}" ${free ? `data-force="${s.id}" title="Take this force"` : ''}>${forceDot(s.id)}${s.name}: ${s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>`;
+        const free = !s.player && canTake(s.id);
+        const me = myForces.includes(s.id);
+        return `<span class="chip ${me ? 'me' : ''} ${s.ready ? 'ready' : ''} ${free ? 'free' : ''}" ${free ? `data-force="${s.id}" title="Take this force"` : ''}>${forceDot(s.id)}${s.name}: ${me ? 'you' : s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>`;
       })
       .join('');
     document.title = `Wargame: ${view.name}`;
     $('battle-name').textContent = view.name;
     renderForces();
+    renderLobby();
     const btn = $<HTMLButtonElement>('ready');
-    btn.disabled = !mySlot || view.status !== 'orders';
+    btn.disabled = !myForces.length || phase !== 'battle' || view.status !== 'orders';
     btn.textContent = myReady() ? (isMobile ? 'Waiting… (cancel)' : 'Waiting for others… (cancel)') : 'End orders';
     btn.classList.toggle('waiting', myReady());
     const sel = selected();
-    $('hint').textContent = isMobile
-      ? (!mySlot ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? 'Tap a hex to move, an enemy to attack. Long press: hex menu' : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
-      : !mySlot ? 'All seats are taken: you are a spectator.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
+    const free = slots.filter((s) => !s.player).length;
+    $('hint').textContent = phase === 'lobby'
+      ? `Map preview (${free} force${free === 1 ? '' : 's'} still free). ${isMobile ? 'Tap' : 'Click'} a battalion to see it.`
+      : isMobile
+      ? (!myForces.length ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? 'Tap a hex to move, an enemy to attack. Long press: hex menu' : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
+      : !myForces.length ? 'You hold no force: you are a spectator. Take a free force in the top bar if a player has left.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
     const ov = $('overlay');
     // The result is a small banner, not a modal: the battlefield stays visible and can still be inspected.
     if (view.status === 'orders') resultClosed = false;
-    ov.hidden = view.status === 'orders' || resultClosed || !!replay;
+    ov.hidden = phase === 'lobby' || view.status === 'orders' || resultClosed || !!replay;
     if (!ov.hidden) {
       ov.innerHTML = `<div class="box"><button class="x" id="result-close" title="Hide">✕</button><h1>${view.status === 'won' ? 'Victory!' : 'Defeat'}</h1>${view.victory.reason ? `<p class="reason">${view.victory.reason}</p>` : ''}<button class="primary" id="again">New battle</button></div>`;
       document.getElementById('again')!.addEventListener('click', () => link.send({ t: 'restart' }));
@@ -711,18 +730,99 @@ export function startBattle() {
     }
   }
 
+  /** May I take this force now? (free, and under the per-player limit) */
+  const canTake = (id: string) => !takeForceError(id, slots, myForces, forceLimit);
+  const holderText = (s: SlotStatus) => (myForces.includes(s.id) ? 'you' : s.player ?? 'free');
+
   /** Forces block in the Battalions tab (mobile, where the top bar has no room for the force chips). */
   function renderForces() {
     $('forces').innerHTML = slots
-      .map((s) => `<div class="force-row ${s.id === mySlot ? 'me' : ''}">${forceDot(s.id)}<span class="nm">${s.name}</span>
-        <span class="muted">${s.id === mySlot ? 'you' : s.player ?? 'free'}${s.ready ? ' ✓' : ''}</span>
-        ${!s.player ? `<button data-force="${s.id}">Take</button>` : ''}</div>`)
+      .map((s) => `<div class="force-row ${myForces.includes(s.id) ? 'me' : ''}">${forceDot(s.id)}<span class="nm">${s.name}</span>
+        <span class="muted">${holderText(s)}${s.ready ? ' ✓' : ''}</span>
+        ${!s.player && canTake(s.id) ? `<button data-force="${s.id}">Take</button>` : ''}</div>`)
       .join('');
   }
-  // Taking a free force: a chip in the top bar or a button in the Forces block.
+
+  /**
+   * Lobby: a card per force over the map, with an icon per battalion (taken forces too); clicking an icon
+   * shows the battalion's properties in the card. "View map" hides the cards to look at the map, "Back" returns.
+   */
+  function renderLobby() {
+    const ov = $('lobby');
+    ov.hidden = phase !== 'lobby' || lobbyPreview;
+    $('lobby-back').hidden = phase !== 'lobby' || !lobbyPreview;
+    if (ov.hidden || !view) return;
+    ov.style.top = `${$('topbar').getBoundingClientRect().bottom}px`;
+    const taken = slots.filter((s) => s.player).length;
+    const limitText = forceLimit === null ? 'You may take as many forces as you like.' : `You may hold up to ${forceLimit} force${forceLimit === 1 ? '' : 's'} (${myForces.length}/${forceLimit}).`;
+    const freeToTake = slots.filter((s) => !s.player && canTake(s.id));
+    const goals = view.victory.objectives.map((o) => `<li>${describeObjective(o, view!.victory.turnLimit)}</li>`).join('');
+    const inspected = lobbyUnit ? unitById(lobbyUnit) : undefined;
+    const card = (s: SlotStatus) => {
+      const me = myForces.includes(s.id);
+      const units = view!.units.filter((u) => u.side === 'players' && u.owner === s.id);
+      const btn = me
+        ? '<button data-release="' + s.id + '">Give back</button>'
+        : !s.player ? `<button class="primary" data-force="${s.id}" ${canTake(s.id) ? '' : 'disabled title="Limit reached"'}>Take</button>` : '';
+      const icons = units.map((u) => `<button class="unit-icon ${u.id === lobbyUnit ? 'sel' : ''}" data-unit="${u.id}" title="${label(u.id)}">
+          <svg viewBox="-25 -21 50 40">${drawCounter(u, { at: { x: 0, y: 0 }, tint: forceTint(s.id) })}</svg><span>${UNIT_TYPES[u.type].short}</span></button>`).join('');
+      const details = inspected?.owner === s.id
+        ? `<div class="lobby-unit"><div class="lobby-unit-head"><h2>${label(inspected.id)}</h2><button class="ghost" data-show="${inspected.id}">Show on map</button><button class="x" data-unit="${inspected.id}" title="Close">✕</button></div>
+            <div class="muted">${UNIT_TYPES[inspected.type].name}</div>${unitStatsHtml(inspected)}</div>`
+        : '';
+      return `<div class="lobby-card ${me ? 'me' : ''} ${s.player && !me ? 'taken' : ''}" style="--tint:${forceTint(s.id)}">
+        <div class="lobby-card-head">${forceDot(s.id)}<b>${s.name}</b><span class="muted">${holderText(s)} · ${units.length} battalion${units.length === 1 ? '' : 's'}</span>${btn}</div>
+        <div class="unit-icons">${icons}</div>${details}</div>`;
+    };
+    const html = `<div class="lobby-box">
+      <div class="lobby-top"><div><h1>${view.name}</h1><div class="muted">Choose your forces. The battle starts when every force is taken: <b>${taken} of ${slots.length}</b>. ${limitText}</div></div>
+        <button id="lobby-map" class="ghost">View map</button></div>
+      ${goals ? `<div class="lobby-goals"><span class="muted">Objectives:</span><ul>${goals}</ul></div>` : ''}
+      ${freeToTake.length > 1 && (forceLimit === null || forceLimit - myForces.length > 1) ? '<button class="lobby-all" data-take-all>Take all free forces</button>' : ''}
+      <div class="lobby-cards">${slots.map(card).join('')}</div>
+      <div class="muted lobby-tip">${isMobile ? 'Tap' : 'Click'} a battalion icon to see its properties.</div></div>`;
+    if (html !== lastLobbyHtml) { ov.innerHTML = html; lastLobbyHtml = html; }
+  }
+  let lobbyPreview = false;
+  /** Battalion whose properties are open in the lobby. */
+  let lobbyUnit: string | null = null;
+  let lastLobbyHtml = '';
+  $('lobby').addEventListener('click', (e) => {
+    const el = e.target as Element;
+    const release = el.closest<HTMLElement>('[data-release]');
+    if (release) return link.send({ t: 'takeForce', force: release.dataset.release!, take: false });
+    if (el.closest('[data-take-all]')) {
+      let room = forceLimit === null ? Infinity : forceLimit - myForces.length;
+      for (const s of slots) if (!s.player && room-- > 0) link.send({ t: 'takeForce', force: s.id, take: true });
+      return;
+    }
+    if (el.closest('#lobby-map')) { lobbyPreview = true; return render(); }
+    const show = el.closest<HTMLElement>('[data-show]');
+    if (show) { lobbyPreview = true; selectUnit(show.dataset.show!); return render(); }
+    const icon = el.closest<HTMLElement>('[data-unit]');
+    if (icon) { lobbyUnit = lobbyUnit === icon.dataset.unit ? null : icon.dataset.unit!; render(); }
+  });
+  $('lobby-back').addEventListener('click', () => { lobbyPreview = false; render(); });
+
+  /** Switching between the lobby and the battle. */
+  function enterPhase(p: RoomPhase) {
+    phase = p;
+    lobbyPreview = false;
+    lobbyUnit = null;
+    document.body.classList.toggle('lobby', p === 'lobby');
+    selectUnit(null);
+    if (isMobile) {
+      sheetTab = p === 'lobby' ? 'unit' : 'list';
+      sheetOpen = false;
+      applySheet();
+    }
+  }
+  enterPhase('lobby');
+
+  // Taking a free force: a chip in the top bar, a button in the Forces block or in the lobby.
   document.addEventListener('click', (e) => {
     const el = (e.target as Element).closest<HTMLElement>('[data-force]');
-    if (el) link.send({ t: 'takeForce', force: el.dataset.force! });
+    if (el) link.send({ t: 'takeForce', force: el.dataset.force!, take: true });
   });
 
   // Load a scenario file (*.wgmap.json) and restart the battle on it. The server checks it again.

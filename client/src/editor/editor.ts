@@ -1,22 +1,23 @@
 // Map editor: paint terrain, draw rivers and bridges on hex edges, place units of every force,
 // mark objectives, save and open scenario files, and start a test battle. Plan: docs/map-editor-plan.md.
 import {
-  FORCE_TEMPLATES, FORCE_TEMPLATE_KINDS, RIVER_BRIDGEHEAD, STACK_LIMIT, UNIT_TYPES, addForce, addObjective, brushCells, cellToHex, changeForce, edgeKey,
+  FORCE_TEMPLATES, FORCE_TEMPLATE_KINDS, OVERLAYS, RIVER_BRIDGEHEAD, STACK_LIMIT, UNIT_TYPES, addForce, addObjective, brushCells, cellToHex, changeForce, edgeKey,
   edgeKeyToRef, fillTerrain, hasRiver, hexKey, hexToCell, moveUnit, newScenario, paintTerrain, parseHexKey, placeTemplate, placeUnit, removeForce,
   removeUnit, resizeMap, scenarioMapToGameMap, setRiver, terrainOf, toBattleVictory, toggleBridge, toggleObjectiveHex, unitAt,
-  unitsIn, validateScenario, describeObjective,
-  type Cell, type EdgeRef, type Objective, type ScenarioFile, type TemplateLayout, type Terrain, type Unit, type UnitOwner, type UnitRef,
+  unitsIn, validateScenario, describeObjective, hasOverlayAt, overlaysOf, setOverlay,
+  type Cell, type EdgeRef, type Objective, type ScenarioFile, type TemplateLayout, type Overlay, type Terrain, type Unit, type UnitOwner, type UnitRef,
 } from '@wargame/engine';
 import { edgeAtPixel, edgeSegment, hexCorners, mapPixelSize, pixelToHex, symbolSvg } from '../map/hexdraw.ts';
-import { counterSvg, forceTint, hitAreasSvg, objectivesSvg, riversSvg, stackSvg, terrainSvg } from '../map/render.ts';
+import { counterSvg, forceTint, hitAreasSvg, objectivesSvg, overlaysSvg, riversSvg, stackSvg, terrainSvg } from '../map/render.ts';
 import { MapViewport } from '../map/viewport.ts';
 import './editor.css';
 
-type Tool = 'terrain' | 'fill' | 'river' | 'bridge' | 'unit' | 'template' | 'erase' | 'objective' | 'select' | 'pan';
+type Tool = 'terrain' | 'fill' | 'overlay' | 'river' | 'bridge' | 'unit' | 'template' | 'erase' | 'objective' | 'select' | 'pan';
 
 const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = [
   { id: 'terrain', name: 'Terrain', hint: 'Paint hexes: click or drag.' },
   { id: 'fill', name: 'Fill', hint: 'Fill the connected area of the same terrain.' },
+  { id: 'overlay', name: 'Overlays', hint: 'Roads, fortifications and villages lie on top of the terrain. Click or drag to add the chosen one; start on a hex that has it to remove instead.' },
   { id: 'river', name: 'River', hint: 'Click near a hex side to add or remove a river; drag along the sides to draw one.' },
   { id: 'bridge', name: 'Bridge', hint: 'Click a river to add or remove a bridge.' },
   { id: 'unit', name: 'Units', hint: 'Click a hex to place the chosen unit.' },
@@ -28,7 +29,9 @@ const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = 
 ];
 const TERRAINS: { id: Terrain; name: string }[] = [
   { id: 'plain', name: 'Plain' }, { id: 'forest', name: 'Forest' }, { id: 'hills', name: 'Hills' }, { id: 'water', name: 'Water' },
+  { id: 'city', name: 'City' }, { id: 'swamp', name: 'Swamp' },
 ];
+const OVERLAY_NAME: Record<Overlay, string> = { road: 'Road', fortification: 'Fortification', village: 'Village' };
 const DRAFT_KEY = 'wg-editor-draft';
 const store = {
   get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -77,6 +80,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
   let tool: Tool = 'terrain';
   let terrain: Terrain = 'forest';
   let brush: 1 | 3 = 1;
+  let overlay: Overlay = 'road';
   let placeOwner = doc.forces[0]?.id ?? 'monsters';
   let placeType = 'infantry';
   let templateId = FORCE_TEMPLATES[0]?.id ?? '';
@@ -211,6 +215,12 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       case 'fill':
         if (phase === 'start') fillTerrain(doc, c, terrain);
         break;
+      case 'overlay': {
+        if (phase === 'start') stroke.mode = !hasOverlayAt(doc, c, overlay);
+        const err = setOverlay(doc, c, overlay, stroke.mode);
+        if (err && phase === 'start') toast(err);
+        break;
+      }
       case 'unit':
         if (phase === 'start') {
           const err = placeUnit(doc, ownerOf(placeOwner), placeType, c);
@@ -322,7 +332,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     svg.setAttribute('width', String(w));
     svg.setAttribute('height', String(h));
     vp.fit(w, h, isMobile);
-    let html = terrainSvg(map) + riversSvg(map);
+    let html = terrainSvg(map) + overlaysSvg(map) + riversSvg(map);
     const victory = toBattleVictory(doc.victory, []);
     html += objectivesSvg(victory);
     if (tool === 'objective') {
@@ -368,6 +378,10 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       case 'fill':
         o.innerHTML = `<h3>Terrain</h3><div class="ed-grid">${TERRAINS.map((t) => `<button data-terrain="${t.id}" class="sw t-${t.id} ${t.id === terrain ? 'active' : ''}">${t.name}</button>`).join('')}</div>
           ${tool === 'terrain' ? `<h3>Brush</h3><div class="ed-grid"><button data-brush="1" class="${brush === 1 ? 'active' : ''}">1 hex</button><button data-brush="3" class="${brush === 3 ? 'active' : ''}">Hex + neighbours</button></div>` : ''}`;
+        break;
+      case 'overlay':
+        o.innerHTML = `<h3>Overlay</h3><div class="ed-grid">${OVERLAYS.map((x) => `<button data-overlay="${x}" class="sw o-${x} ${x === overlay ? 'active' : ''}">${OVERLAY_NAME[x]}</button>`).join('')}</div>
+          <div class="muted ed-hint">Road: half MP along the road, whatever the terrain. Fortification: +20 cover. Village: +10 cover, blocks line of sight.</div>`;
         break;
       case 'unit': {
         const side = placeOwner === 'monsters' ? 'monsters' : 'players';
@@ -418,7 +432,8 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       return `<div class="ed-unit ${sel ? 'sel' : ''}"><b>${ut?.name ?? x.unit.type}</b> <span class="muted">${x.owner === 'monsters' ? 'Monsters' : ''}</span>
         <div class="ed-row">${owners}<label>HP <input type="number" min="1" max="${ut?.hp ?? 1}" value="${x.unit.hp ?? ut?.hp ?? 1}" data-unit-hp="${k}"></label><button data-unit-del="${k}">Delete</button></div></div>`;
     };
-    return `<h3>Hex ${c[0]}, ${c[1]}</h3><div>${t[0].toUpperCase() + t.slice(1)} · holds ${STACK_LIMIT[t]}</div>
+    const ov = overlaysOf(doc, c).map((x) => OVERLAY_NAME[x].toLowerCase());
+    return `<h3>Hex ${c[0]}, ${c[1]}</h3><div>${t[0].toUpperCase() + t.slice(1)}${ov.length ? ` + ${ov.join(', ')}` : ''} · holds ${STACK_LIMIT[t]}</div>
       ${here.length ? here.map(unitRow).join('') : '<div class="muted" style="margin-top:6px">No units.</div>'}`;
   }
 
@@ -504,6 +519,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     const d = b.dataset;
     if (d.tool) return setTool(d.tool as Tool);
     if (d.terrain) { terrain = d.terrain as Terrain; return render(); }
+    if (d.overlay) { overlay = d.overlay as Overlay; return render(); }
     if (d.brush) { brush = Number(d.brush) as 1 | 3; return render(); }
     if (d.owner) { placeOwner = d.owner; return render(); }
     if (d.type) { placeType = d.type; return render(); }

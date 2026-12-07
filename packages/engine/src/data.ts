@@ -3,7 +3,10 @@
 
 export type Side = 'players' | 'monsters';
 export type MoveType = 'foot' | 'wheeled' | 'tracked';
-export type Terrain = 'plain' | 'forest' | 'hills' | 'water';
+export type Terrain = 'plain' | 'forest' | 'hills' | 'water' | 'city' | 'swamp';
+/** Features that lie on top of the terrain, in a separate map layer. A hex may have several. */
+export type Overlay = 'road' | 'fortification' | 'village';
+export const OVERLAYS: Overlay[] = ['road', 'fortification', 'village'];
 export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire' | 'cantCrossRivers' | 'cantAssault';
 
 export interface WeaponProfile {
@@ -107,16 +110,29 @@ export const MOVE_COST: Record<Terrain, Record<MoveType, number>> = {
   forest: { foot: 2, wheeled: 3, tracked: 2 },
   hills: { foot: 2, wheeled: 2, tracked: 2 },
   water: { foot: Infinity, wheeled: Infinity, tracked: Infinity },
+  // Streets and rubble slow vehicles down.
+  city: { foot: 1, wheeled: 2, tracked: 2 },
+  // Vehicles bog down: only a road takes them through a swamp.
+  swamp: { foot: 2, wheeled: Infinity, tracked: Infinity },
 };
 
+/** MP for a step from one road hex into an adjacent road hex, whatever the terrain (half the open-ground cost). */
+export const ROAD_MOVE_COST = 0.5;
+
 /** Terrain cover, added to the target's resistance. */
-export const TERRAIN_COVER: Record<Terrain, number> = { plain: 0, forest: 30, hills: 20, water: 0 };
+export const TERRAIN_COVER: Record<Terrain, number> = { plain: 0, forest: 30, hills: 20, water: 0, city: 20, swamp: 0 };
+/** Vehicles (wheeled, tracked) in a city get this instead of the city cover: tight streets make them easy prey. */
+export const CITY_VEHICLE_COVER = -10;
+/** Accuracy bonus for player foot units in close combat (an assault, or fire back at one) when either hex is a city. */
+export const CITY_INFANTRY_CLOSE_COMBAT_BONUS = 10;
+/** Overlay cover, added to the terrain cover of the hex. Roads give none. */
+export const OVERLAY_COVER: Record<Overlay, number> = { road: 0, fortification: 20, village: 10 };
 
 /**
  * Stacking: how many units of ONE side may share a hex. Enemies never share a hex.
  * Proposed values, tune freely: open ground fits a bigger force, forest and hills are cramped.
  */
-export const STACK_LIMIT: Record<Terrain, number> = { plain: 3, forest: 2, hills: 2, water: 0 };
+export const STACK_LIMIT: Record<Terrain, number> = { plain: 3, forest: 2, hills: 2, water: 0, city: 3, swamp: 2 };
 
 export const DEFEND_BONUS = 15;
 /** Extra MP to cross a river edge without a bridge. */

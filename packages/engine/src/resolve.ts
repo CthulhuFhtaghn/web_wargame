@@ -101,7 +101,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     a.hp = Math.max(0, a.hp - (opts.lossBefore ?? 0));
     const t = snapshot(target);
     const distance = hexDistance(a.pos, t.pos);
-    const ctx = shotContext(state.map, a, t, defending(t), !!opts.assault);
+    const ctx = shotContext(state.map, a, t, defending(t), !!opts.assault, !!(opts.assault || opts.closeCombat));
     let shots = 0, hits = 0, saved = 0, dealt = 0, rerolled = 0;
     for (const { weapon, count } of weaponsInRange(a, distance, !!(opts.assault || opts.closeCombat))) {
       const p = hitChance(weapon, t, ctx);

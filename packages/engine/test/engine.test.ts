@@ -15,6 +15,7 @@ const openBattle = (units: Unit[]): GameState => {
   for (const k of Object.keys(s.map.tiles)) s.map.tiles[k] = 'plain';
   s.map.rivers = [];
   s.map.bridges = [];
+  s.map.overlays = {};
   s.units = units.map((u) => ({ ...u, hp: u.hp === 99 ? ({ infantry: 10, crawlers: 12, hermitTank: 12, antiTank: 6, artillery: 6, recon: 6, mediumTanks: 8 } as Record<string, number>)[u.type] : u.hp }));
   s.victory = toBattleVictory(undefined, s.units);
   return s;

@@ -1,5 +1,5 @@
 import type { Hex } from './hex.ts';
-import type { Side, Terrain } from './data.ts';
+import type { Overlay, Side, Terrain } from './data.ts';
 
 export type Order =
   /** path excludes the start hex. stopOnContact: halt as soon as a new enemy comes into this unit's sight. */
@@ -37,6 +37,8 @@ export interface GameMap {
   rivers: string[];
   /** Edges with a bridge over the river: crossing them costs nothing extra and has no combat penalty. */
   bridges: string[];
+  /** Overlays (roads, fortifications, villages) by hexKey; hexes without any are left out. */
+  overlays: Record<string, Overlay[]>;
 }
 
 export interface PlayerSlot {

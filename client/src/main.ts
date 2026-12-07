@@ -1,13 +1,13 @@
 import {
   UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
-  reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, validateOrder, weaponsInRange,
+  reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, OVERLAY_COVER, ROAD_MOVE_COST, CITY_VEHICLE_COVER, CITY_INFANTRY_CLOSE_COMBAT_BONUS, validateOrder, weaponsInRange,
   canAttack, hasAbility, visibleHexes, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
   type BattleObjective,
   type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
 import { hexCenter, hexCorners, mapPixelSize } from './map/hexdraw.ts';
-import { counterSvg as drawCounter, forceTint as tintOf, hitAreasSvg, objectivesSvg, riversSvg, stackSvg, terrainSvg } from './map/render.ts';
+import { counterSvg as drawCounter, forceTint as tintOf, hitAreasSvg, objectivesSvg, overlaysSvg, riversSvg, stackSvg, terrainSvg } from './map/render.ts';
 import { MapViewport } from './map/viewport.ts';
 
 /** The battle screen. Runs once per page (the map editor starts it for a test battle). */
@@ -229,6 +229,7 @@ export function startBattle() {
       '</defs>';
 
     html += terrainSvg(view.map);
+    html += overlaysSvg(view.map);
     html += riversSvg(view.map);
     for (const k of Object.keys(view.map.tiles)) {
       const hex = parseHexKey(k);
@@ -370,7 +371,9 @@ export function startBattle() {
   });
 
   // ---------- Right-click menu: everything in a hex ----------
-  const TERRAIN_NAME: Record<string, string> = { plain: 'plain', forest: 'forest', hills: 'hills', water: 'water' };
+  const TERRAIN_NAME: Record<string, string> = { plain: 'plain', forest: 'forest', hills: 'hills', water: 'water', city: 'city', swamp: 'swamp' };
+  /** Terrain with its overlays, e.g. "plain, road, village". */
+  const hexName = (k: string) => [TERRAIN_NAME[view!.map.tiles[k]], ...(view!.map.overlays?.[k] ?? [])].join(', ');
   const menu = document.createElement('div');
   menu.id = 'hex-menu';
   menu.hidden = true;
@@ -380,7 +383,7 @@ export function startBattle() {
     if (!view) return;
     const here = unitsAt(k);
     const items = [
-      `<button data-hex="${k}"><span class="mi-kind">Hex</span>${TERRAIN_NAME[view.map.tiles[k]]}</button>`,
+      `<button data-hex="${k}"><span class="mi-kind">Hex</span>${hexName(k)}</button>`,
       ...here.map((u) => `<button data-unit="${u.id}" class="${u.side === view!.side ? 'own' : 'enemy'}"><span class="mi-kind">${u.side === view!.side ? 'Own' : 'Enemy'}</span>${label(u.id)} <span class="muted">${u.hp}/${unitType(u).hp}</span></button>`),
     ];
     menu.innerHTML = items.join('');
@@ -530,25 +533,42 @@ export function startBattle() {
     return `<div class="muted" style="margin-bottom:6px">River on ${r} edge${r > 1 ? 's' : ''}${b ? `, ${b} bridge${b > 1 ? 's' : ''}` : ''}. Crossing costs +${RIVER_CROSSING_COST} MP, vehicles only by bridge; an assault across it gets +${RIVER_ASSAULT_PENALTY} to the defender's resistance (+${BRIDGE_ASSAULT_PENALTY} over a bridge).</div>`;
   }
 
+  /** What the terrain and the overlays of a hex do, one short line each. */
+  function terrainNotes(terrain: string, overlays: string[]) {
+    const notes: string[] = [];
+    if (terrain === 'forest') notes.push('Blocks line of sight through it, unless one side is on hills.');
+    if (terrain === 'hills') notes.push('Blocks line of sight through it. Units here see over forest, cities and villages.');
+    if (terrain === 'city') notes.push(`Blocks line of sight through it. Vehicles pay +1 MP and get ${CITY_VEHICLE_COVER} cover instead of +${TERRAIN_COVER.city}. Infantry gets +${CITY_INFANTRY_CLOSE_COMBAT_BONUS} accuracy in close combat here.`);
+    if (terrain === 'swamp') notes.push('No cover. Vehicles can only cross it by road.');
+    if (overlays.includes('road')) notes.push(`Road: a step from one road hex to the next costs ${ROAD_MOVE_COST} MP, whatever the terrain. No cover.`);
+    if (overlays.includes('fortification')) notes.push(`Fortification: +${OVERLAY_COVER.fortification} cover to units here.`);
+    if (overlays.includes('village')) notes.push(`Village: +${OVERLAY_COVER.village} cover, blocks line of sight through it.`);
+    return notes.map((n) => `<div class="muted" style="margin-bottom:6px">${n}</div>`).join('');
+  }
+
   function renderHexPanel(el: HTMLElement, k: string) {
     const terrain = view!.map.tiles[k];
+    const overlays = view!.map.overlays?.[k] ?? [];
     const h = parseHexKey(k);
     const here = unitsAt(k);
     const seen = view!.visible.includes(k);
     const cost = (n: number) => (Number.isFinite(n) ? String(n) : '—');
+    const cover = TERRAIN_COVER[terrain] + overlays.reduce((sum, o) => sum + OVERLAY_COVER[o], 0);
+    const name = hexName(k);
     el.innerHTML = `<h3>Hex</h3>
-      <h2>${TERRAIN_NAME[terrain][0].toUpperCase() + TERRAIN_NAME[terrain].slice(1)}</h2>
+      <h2>${name[0].toUpperCase() + name.slice(1)}</h2>
       <div class="muted">Coordinates ${h.q}, ${h.r} · ${seen ? 'in sight' : 'not in sight, enemies may be hidden'}</div>
       <div class="stats">
-        <div class="stat"><b>+${TERRAIN_COVER[terrain]}</b><span>cover</span></div>
+        <div class="stat"><b>+${cover}</b><span>cover</span></div>
         <div class="stat"><b>${STACK_LIMIT[terrain]}</b><span>capacity</span></div>
         <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
       </div>
       ${riverNote(k)}
       ${objectiveNote(k)}
-      ${terrain === 'forest' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it, unless one side is on hills.</div>' : terrain === 'hills' ? '<div class="muted" style="margin-bottom:6px">Blocks line of sight through it. Units here see over forest.</div>' : ''}
+      ${terrainNotes(terrain, overlays)}
       <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
-        <tr><td>movement points</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr></table>
+        <tr><td>movement points</td><td>${cost(MOVE_COST[terrain].foot)}</td><td>${cost(MOVE_COST[terrain].wheeled)}</td><td>${cost(MOVE_COST[terrain].tracked)}</td></tr>
+        ${overlays.includes('road') ? `<tr><td>along a road</td><td>${ROAD_MOVE_COST}</td><td>${ROAD_MOVE_COST}</td><td>${ROAD_MOVE_COST}</td></tr>` : ''}</table>
       ${here.length ? '<h3 style="margin-top:10px">Units</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
     el.querySelectorAll<HTMLElement>('.unit-row').forEach((row) => row.addEventListener('click', () => { selectUnit(row.dataset.id!); render(); }));
   }
@@ -568,7 +588,7 @@ export function startBattle() {
         <div class="stat"><b>${t.defence}</b><span>defence</span></div>
         <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
         <div class="stat"><b>${t.vision}</b><span>vision</span></div>
-        <div class="stat"><b>${TERRAIN_NAME[view!.map.tiles[hexKey(u.pos)]]} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view!.map, u.pos)}</b><span>terrain · units in hex</span></div>
+        <div class="stat"><b>${hexName(hexKey(u.pos))} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view!.map, u.pos)}</b><span>terrain · units in hex</span></div>
       </div>
       <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
       ${t.abilities.map((a) => `<span class="abil">${ABILITY_NAME[a]}</span>`).join('')}`;

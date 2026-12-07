@@ -31,3 +31,9 @@ button.sw.active { border-color: var(--gold); color: #fff; font-weight: 600; }
 body.mobile .ed-grid button, body.mobile .ed-units button { min-height: 44px; }
 body.mobile .ed-row input, body.mobile .ed-row select, body.mobile .ed-field input { font-size: 16px; padding: 8px; }
 body.mobile #side .panel[data-tab] { max-height: 42dvh; }
+.ed-templates { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.ed-templates button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 6px; }
+.ed-tpl-icons { display: flex; gap: 3px; flex-wrap: wrap; }
+.ed-tpl-icons svg { background: #c9dcf5; border-radius: 2px; }
+.ed-tpl-icons svg .sym { fill: none; stroke: #1b2230; stroke-width: 1.6; } .ed-tpl-icons svg .symfill { fill: #1b2230; }
+body.mobile .ed-templates button { min-height: 44px; }

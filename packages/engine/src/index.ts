@@ -12,4 +12,5 @@ export * from './victory.ts';
 export * from './scenario.ts';
 export * from './protocol.ts';
 export * from './scenarioEdit.ts';
+export * from './forceTemplates.ts';
 export * from './lobby.ts';

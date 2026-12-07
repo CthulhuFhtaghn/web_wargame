@@ -1,6 +1,7 @@
 // Editing operations on a scenario file, used by the map editor. They change the scenario in place
 // (the editor keeps undo snapshots) and return what happened, or an error text to show.
 import { STACK_LIMIT, UNIT_TYPES, type Terrain } from './data.ts';
+import { forceTemplate } from './forceTemplates.ts';
 import { hexKey, neighbors } from './hex.ts';
 import {
   SCENARIO_FORMAT, SCENARIO_VERSION, TERRAIN_CHAR, TERRAIN_CHARS, cellToHex, edgeRefToKey, hexToCell,
@@ -171,6 +172,69 @@ export const removeForce = (s: ScenarioFile, id: string, moveTo?: string) => {
   const to = moveTo && s.forces.find((x) => x.id === moveTo && x.id !== id);
   if (to) to.units.push(...f.units);
   s.forces = s.forces.filter((x) => x !== f);
+};
+
+// ---------- Force templates ----------
+
+export type TemplateLayout = 'stack' | 'spread';
+
+/** Hexes in order of distance from `c` (c first), up to `radius`, on the map. */
+const cellsAround = (s: ScenarioFile, c: Cell, radius: number): Cell[] => {
+  const out: Cell[] = [c];
+  const seen = new Set([cellKey(c)]);
+  for (let i = 0, ring = 0; ring < radius; ring++) {
+    const end = out.length;
+    for (; i < end; i++) {
+      for (const nb of neighbors(cellToHex(out[i])).map(hexToCell)) {
+        if (!cellOnMap(s, nb) || seen.has(cellKey(nb))) continue;
+        seen.add(cellKey(nb));
+        out.push(nb);
+      }
+    }
+  }
+  return out;
+};
+
+const isDefaultEmptyForce = (f: ScenarioFile['forces'][number]) => f.units.length === 0 && /^Force \d+$/.test(f.name);
+
+/**
+ * Place a force template around a hex: units fill the clicked hex first, then the nearest hexes
+ * ('stack': up to the stack limit, 'spread': one new unit per hex). All units are placed or none.
+ * `to` is 'new' (a new force named after the template; an untouched empty "Force N" is reused)
+ * or the id of a force to add the units to. Returns the force id, or an error text.
+ */
+export const placeTemplate = (
+  s: ScenarioFile, templateId: string, c: Cell, to: 'new' | string, layout: TemplateLayout = 'stack',
+): { force: string } | { error: string } => {
+  const tpl = forceTemplate(templateId);
+  if (!tpl) return { error: 'Unknown template' };
+  if (tpl.units.some((t) => UNIT_TYPES[t]?.side !== 'players')) return { error: `${tpl.name} has unknown or monster units` };
+  if (!cellOnMap(s, c)) return { error: 'Off the map' };
+  let force = to === 'new' ? undefined : s.forces.find((f) => f.id === to);
+  if (to !== 'new' && !force) return { error: 'Unknown force' };
+  let created = false;
+  let oldName = '';
+  if (!force) {
+    force = s.forces.find(isDefaultEmptyForce);
+    if (force) oldName = force.name;
+    else { const id = addForce(s); force = s.forces.find((f) => f.id === id)!; created = true; }
+    let name = tpl.name;
+    for (let n = 2; s.forces.some((f) => f !== force && f.name === name); n++) name = `${tpl.name} ${n}`;
+    force.name = name;
+  }
+  const start = force.units.length;
+  const queue = [...tpl.units];
+  for (const cell of cellsAround(s, c, 3)) {
+    for (let here = 0; queue.length && (layout === 'stack' || here < 1) && !canPlace(s, cell, 'players'); here++) {
+      force.units.push({ type: queue.shift()!, at: [cell[0], cell[1]] });
+    }
+    if (!queue.length) return { force: force.id };
+  }
+  // Not enough room: undo everything.
+  force.units.splice(start);
+  if (created) s.forces = s.forces.filter((f) => f !== force);
+  else if (oldName) force.name = oldName;
+  return { error: `No room for ${tpl.name} here: it needs ${tpl.units.length} places near this hex` };
 };
 
 // ---------- Objectives ----------

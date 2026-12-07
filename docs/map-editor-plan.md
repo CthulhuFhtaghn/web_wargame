@@ -9,11 +9,11 @@ Decisions by Egor (2026-12-06): objectives go into the scenario format now; anyo
 ## 1. How the test map works today
 
 - `packages/engine/src/scenario.ts` builds the only battle in code: `createDemoBattle(seed)`.
-  - Terrain is an ASCII picture (`.` plain, `f` forest, `h` hills, `~` water), one string per odd-r offset row.
+  - Terrain is an ASCII picture (`.` plain, `f` forest, `h` hills, `~` water, `c` city, `s` swamp), one string per odd-r offset row.
   - The river is computed from `RIVER_WEST_COL` (the river runs east of this column in each row); bridges are `[col, row]` pairs meaning "the east edge of this hex".
   - Units are `[type, col, row, owner]` tuples; ids `p1…`, `m1…` are assigned in order; HP = full.
   - Slots (`alpha`, `bravo`) and the battle name "River Bridgehead" (in `client/index.html`) are hard-coded.
-- At runtime the map is `GameMap { width, height, tiles: Record<hexKey, Terrain>, rivers: edgeKey[], bridges: edgeKey[] }` in axial coordinates.
+- At runtime the map is `GameMap { width, height, tiles: Record<hexKey, Terrain>, rivers: edgeKey[], bridges: edgeKey[], overlays: Record<hexKey, Overlay[]> }` in axial coordinates. In the file, `map.overlays` (optional) lists hexes per overlay: `{ "road": [[col, row], ...], "fortification": [...], "village": [...] }`.
 - `BattleRoom` calls `createDemoBattle()` on start and on `restart`. The offline build runs the same `BattleRoom` inside the tab (`LocalLink`).
 - Victory is fixed in `resolve.ts`: all monsters dead = won, all players dead = lost.
 
@@ -32,7 +32,7 @@ One JSON file = one scenario (map + forces + objectives). Stored with the `.wgma
   "map": {
     "width": 16,
     "height": 12,
-    // One string per row (odd-r offset), one char per hex: . plain, f forest, h hills, ~ water
+    // One string per row (odd-r offset), one char per hex: . plain, f forest, h hills, ~ water, c city, s swamp
     "terrain": [
       "..f.........hh..",
       ".ff..........h.."

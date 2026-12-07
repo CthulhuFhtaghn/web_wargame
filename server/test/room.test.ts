@@ -30,9 +30,16 @@ const threeForces = (): ScenarioFile => ({
   monsters: [{ type: 'crawlers', at: [5, 2] }],
 });
 
+/** The built-in map cut down to two forces, "alpha" and "bravo". */
+const twoForces = (): ScenarioFile => {
+  const s = structuredClone(RIVER_BRIDGEHEAD);
+  s.forces = [{ ...s.forces[0], id: 'alpha' }, { ...s.forces[1], id: 'bravo' }];
+  return s;
+};
+
 describe('lobby', () => {
   it('starts in the lobby with every force free; orders are refused there', () => {
-    const room = new BattleRoom();
+    const room = new BattleRoom(twoForces());
     const a = client(room, 'a');
     expect(a.state().phase).toBe('lobby');
     expect(a.state().view.name).toBe(RIVER_BRIDGEHEAD.name);
@@ -50,7 +57,7 @@ describe('lobby', () => {
   });
 
   it('a player may take any number of free forces; the battle starts when all are taken', () => {
-    const room = new BattleRoom();
+    const room = new BattleRoom(twoForces());
     const a = client(room, 'a');
     const b = client(room, 'b');
     a.take('alpha');
@@ -67,7 +74,7 @@ describe('lobby', () => {
   });
 
   it('a force can be given back in the lobby and taken by someone else', () => {
-    const room = new BattleRoom();
+    const room = new BattleRoom(twoForces());
     const a = client(room, 'a');
     const b = client(room, 'b');
     a.take('alpha');
@@ -82,7 +89,7 @@ describe('lobby', () => {
   it('the limit per player is one setting', () => {
     expect(takeForceError('bravo', [{ id: 'alpha', player: 'me' }, { id: 'bravo', player: null }], ['alpha'], 1)).toBe('You can hold at most 1 force');
     expect(takeForceError('bravo', [{ id: 'alpha', player: 'me' }, { id: 'bravo', player: null }], ['alpha'], null)).toBe(null);
-    const room = new BattleRoom(RIVER_BRIDGEHEAD, 1);
+    const room = new BattleRoom(twoForces(), 1);
     const a = client(room, 'a');
     a.take('alpha');
     a.take('bravo');
@@ -92,7 +99,7 @@ describe('lobby', () => {
   });
 
   it('a reconnecting player gets their forces back; a player who left can be replaced', () => {
-    const room = new BattleRoom();
+    const room = new BattleRoom(twoForces());
     const a = client(room, 'a');
     a.take('alpha');
     a.take('bravo');
@@ -110,7 +117,7 @@ describe('lobby', () => {
   });
 
   it('the turn resolves when every commander is ready; a player holding all forces plays alone', () => {
-    const room = new BattleRoom();
+    const room = new BattleRoom(twoForces());
     const a = client(room, 'a');
     const b = client(room, 'b');
     a.take('alpha');
@@ -120,7 +127,7 @@ describe('lobby', () => {
     b.send({ t: 'ready', ready: true });
     expect(a.state().view.turn).toBe(2);
     // Solo: one player, both forces.
-    const solo = new BattleRoom();
+    const solo = new BattleRoom(twoForces());
     const s = client(solo, 's');
     s.take('alpha');
     s.take('bravo');
@@ -134,10 +141,11 @@ describe('battle room', () => {
     const room = new BattleRoom();
     const a = client(room, 'a');
     expect(a.state().view.name).toBe(RIVER_BRIDGEHEAD.name);
+    expect(a.state().slots).toHaveLength(RIVER_BRIDGEHEAD.forces.length);
   });
 
   it('restarts on a map sent by a client and goes back to the lobby', () => {
-    const room = new BattleRoom();
+    const room = new BattleRoom(twoForces());
     const a = client(room, 'a');
     const b = client(room, 'b');
     a.take('alpha');

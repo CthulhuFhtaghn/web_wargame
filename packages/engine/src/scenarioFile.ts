@@ -1,7 +1,7 @@
 // Scenario files: a map, player forces, monsters and objectives in one JSON document (*.wgmap.json).
 // See docs/map-editor-plan.md. Files use offset [col, row] coordinates; the engine works in axial.
 import { axialToOffset, edgeKey, hexKey, offsetToAxial, parseHexKey, type Hex } from './hex.ts';
-import { STACK_LIMIT, UNIT_TYPES, type Side, type Terrain } from './data.ts';
+import { OVERLAYS, STACK_LIMIT, UNIT_TYPES, type Overlay, type Side, type Terrain } from './data.ts';
 import { normalizeStance } from './rules.ts';
 import { toBattleVictory } from './victory.ts';
 import type { GameMap, GameState, Stance, Unit } from './types.ts';
@@ -10,7 +10,7 @@ export const SCENARIO_FORMAT = 'wargame-scenario';
 export const SCENARIO_VERSION = 1;
 
 /** One character per terrain type in the `terrain` rows. */
-export const TERRAIN_CHARS: Record<string, Terrain> = { '.': 'plain', f: 'forest', h: 'hills', '~': 'water' };
+export const TERRAIN_CHARS: Record<string, Terrain> = { '.': 'plain', f: 'forest', h: 'hills', '~': 'water', c: 'city', s: 'swamp' };
 export const TERRAIN_CHAR: Record<Terrain, string> = Object.fromEntries(
   Object.entries(TERRAIN_CHARS).map(([c, t]) => [t, c]),
 ) as Record<Terrain, string>;
@@ -30,6 +30,8 @@ export interface ScenarioMap {
   rivers: EdgeRef[];
   /** Bridges must lie on river edges. */
   bridges: EdgeRef[];
+  /** Overlay layer: hexes with a road, a fortification or a village (not on water). Optional; a hex may have several. */
+  overlays?: Partial<Record<Overlay, Cell[]>>;
 }
 
 export interface ScenarioUnit {
@@ -119,7 +121,9 @@ const edgeInBounds = (m: { width: number; height: number }, [col, row, dir]: Edg
 export const scenarioMapToGameMap = (m: ScenarioMap): GameMap => {
   const tiles: Record<string, Terrain> = {};
   m.terrain.forEach((line, row) => [...line].forEach((ch, col) => (tiles[hexKey(offsetToAxial(col, row))] = TERRAIN_CHARS[ch])));
-  return { width: m.width, height: m.height, tiles, rivers: m.rivers.map(edgeRefToKey), bridges: m.bridges.map(edgeRefToKey) };
+  const overlays: Record<string, Overlay[]> = {};
+  for (const o of OVERLAYS) for (const c of m.overlays?.[o] ?? []) (overlays[hexKey(cellToHex(c))] ??= []).push(o);
+  return { width: m.width, height: m.height, tiles, rivers: m.rivers.map(edgeRefToKey), bridges: m.bridges.map(edgeRefToKey), overlays };
 };
 
 export const gameMapToScenarioMap = (m: GameMap): ScenarioMap => {
@@ -130,12 +134,18 @@ export const gameMapToScenarioMap = (m: GameMap): ScenarioMap => {
     terrain.push(line);
   }
   const sortRefs = (refs: EdgeRef[]) => refs.sort((a, b) => a[1] - b[1] || a[0] - b[0] || a[2].localeCompare(b[2]));
+  const overlays: Partial<Record<Overlay, Cell[]>> = {};
+  for (const o of OVERLAYS) {
+    const cells = Object.entries(m.overlays ?? {}).filter(([, list]) => list.includes(o)).map(([k]) => hexToCell(parseHexKey(k)));
+    if (cells.length) overlays[o] = cells.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  }
   return {
     width: m.width,
     height: m.height,
     terrain,
     rivers: sortRefs(m.rivers.map(edgeKeyToRef)),
     bridges: sortRefs(m.bridges.map(edgeKeyToRef)),
+    ...(Object.keys(overlays).length ? { overlays } : {}),
   };
 };
 
@@ -232,6 +242,21 @@ export const validateScenario = (json: unknown, opts: ValidateOptions = {}): Sce
   };
   const rivers = edges('rivers');
   for (const b of edges('bridges')) if (!rivers.has(b)) errors.push(`Bridge ${edgeKeyToRef(b).join(',')} is not on a river`);
+
+  if (map.overlays !== undefined) {
+    if (!isObj(map.overlays)) errors.push('map.overlays must be an object');
+    else for (const [name, list] of Object.entries(map.overlays)) {
+      if (!OVERLAYS.includes(name as Overlay)) { errors.push(`Unknown overlay "${name}"`); continue; }
+      if (!Array.isArray(list)) { errors.push(`map.overlays.${name} must be a list of hexes`); continue; }
+      const seen = new Set<string>();
+      for (const c of list) {
+        if (!isCell(c) || !inBounds(dims, c)) errors.push(`Overlay ${name}: hex ${JSON.stringify(c)} is off the map`);
+        else if (terrainAt(c) === 'water') errors.push(`Overlay ${name}: hex ${c.join(',')} is water`);
+        else if (seen.has(c.join(','))) errors.push(`Overlay ${name}: hex ${c.join(',')} is listed twice`);
+        else seen.add(c.join(','));
+      }
+    }
+  }
 
   // Units
   const occupants = new Map<string, { side: Side; count: number }>();

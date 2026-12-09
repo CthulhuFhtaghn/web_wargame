@@ -926,6 +926,47 @@ export function startBattle() {
     return base * (there ? step.t : 1 - step.t);
   }
 
+  /**
+   * One frame of an assault: no projectile. The attacker's counter draws back, lunges into the target hex, strikes
+   * (the target shakes, damage lands) and returns home. `hit` applies the damage once, at the moment of contact.
+   */
+  function assaultFrame(r: Replay, e: Extract<TurnEvent, { type: 'attack' }>, t: number, hit: () => void, shown: (id: string) => boolean): string {
+    const att = r.units.get(e.attackerId), tgt = r.units.get(e.targetId);
+    if (!att || !tgt) { r.at.delete(e.attackerId); r.at.delete(e.targetId); return ''; }
+    const a = hexCenter(att.pos), b = hexCenter(tgt.pos);
+    const WIND = 0.2, STRIKE = 0.38, HOLD = 0.62;
+    // How far along the line to the target the attacker's counter stands: back a little, then deep into the target hex.
+    let k: number;
+    if (t < WIND) k = -0.12 * ease(t / WIND);
+    else if (t < STRIKE) k = -0.12 + 0.77 * ((t - WIND) / (STRIKE - WIND)) ** 2;
+    else if (t < HOLD) k = 0.65 - 0.05 * ((t - STRIKE) / (HOLD - STRIKE));
+    else k = 0.6 * (1 - ease((t - HOLD) / (1 - HOLD)));
+    if (t >= 1) r.at.delete(e.attackerId);
+    else r.at.set(e.attackerId, lerp(a, b, k));
+    if (t < STRIKE) return '';
+    hit();
+    const tt = (t - STRIKE) / (1 - STRIKE);
+    // The defender's counter is jolted away from the blow and settles.
+    if (t < HOLD && e.damage > 0) {
+      const amp = 4 * (1 - (t - STRIKE) / (HOLD - STRIKE)) * Math.sin((t - STRIKE) * 90);
+      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      r.at.set(e.targetId, { x: b.x + ((b.x - a.x) / d) * amp, y: b.y + ((b.y - a.y) / d) * amp });
+    } else r.at.delete(e.targetId);
+    // Clash marks where the counters meet.
+    const c = lerp(a, b, 0.62);
+    const op = Math.max(0, 1 - tt * 1.6);
+    const len = 7 + 8 * Math.min(1, tt * 3);
+    let fx = `<g class="clash ${knownUnits.get(e.attackerId)?.side === view?.side ? 'own' : 'enemy'}" opacity="${op.toFixed(2)}">`;
+    for (const ang of [Math.PI / 4, -Math.PI / 4, 0]) {
+      const dx = Math.cos(ang) * len, dy = Math.sin(ang) * len;
+      fx += `<line x1="${(c.x - dx).toFixed(1)}" y1="${(c.y - dy).toFixed(1)}" x2="${(c.x + dx).toFixed(1)}" y2="${(c.y + dy).toFixed(1)}"/>`;
+    }
+    fx += '</g>';
+    fx += floater(b, e.damage > 0 ? `−${e.damage}` : 'miss', e.damage > 0 ? 'fl-dmg' : 'fl-miss', tt);
+    if (e.damage > 0 && shown(e.attackerId)) fx += floater(a, `dealt ${e.damage}`, 'fl-dealt', tt, -4);
+    return fx;
+  }
+
   function startReplay(rec: TurnRecord) {
     stopReplay();
     const units = new Map(rec.start.map((u) => [u.id, structuredClone(u)]));
@@ -971,35 +1012,35 @@ export function startBattle() {
           let applied = false;
           const own = knownUnits.get(e.attackerId)?.side === view?.side;
           const verb = e.returnFire ? 'returns fire at' : e.assault ? 'assaults' : '→';
+          const hit = () => {
+            if (applied) return;
+            applied = true;
+            const u = r.units.get(e.targetId);
+            if (u) u.hp = Math.max(0, u.hp - e.damage);
+          };
+          const caption = `${label(e.attackerId)} ${verb} ${label(e.targetId)}: ${e.hits} of ${e.shots} hit${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage ${e.damage}`;
+          if (e.assault) {
+            steps.push({ dur: 1300, caption, frame: (t) => { r.fx = assaultFrame(r, e, t, hit, shown); }, end: () => { hit(); r.at.delete(e.attackerId); r.at.delete(e.targetId); r.fx = ''; } });
+            break;
+          }
           steps.push({
-            dur: e.assault ? 1300 : 1100,
-            caption: `${label(e.attackerId)} ${verb} ${label(e.targetId)}: ${e.hits} of ${e.shots} hit${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage ${e.damage}`,
+            dur: 1100,
+            caption,
             frame: (t) => {
-              const home = r.units.get(e.attackerId) ? hexCenter(r.units.get(e.attackerId)!.pos) : null;
-              if (e.assault && home) {
-                // Assault: the attacker lunges into the target hex and falls back.
-                const b0 = posOf(e.targetId);
-                if (b0) r.at.set(e.attackerId, lerp(home, b0, 0.55 * Math.sin(Math.PI * Math.min(1, t / 0.7))));
-                if (t >= 1) r.at.delete(e.attackerId);
-              }
               const a = posOf(e.attackerId), b = posOf(e.targetId);
               if (!a || !b) { r.fx = ''; return; }
               let fx = `<line class="fire-line ${own ? 'own' : 'enemy'}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" opacity="${t < 0.8 ? 0.9 : (1 - t) * 4.5}"/>`;
               if (t < 0.35) { const p = lerp(a, b, t / 0.35); fx += `<circle class="shell" cx="${p.x}" cy="${p.y}" r="4"/>`; }
               else {
                 const tt = (t - 0.35) / 0.65;
-                if (!applied) { applied = true; const u = r.units.get(e.targetId); if (u) u.hp = Math.max(0, u.hp - e.damage); }
+                hit();
                 fx += `<circle class="burst" cx="${b.x}" cy="${b.y}" r="${(8 + 18 * tt).toFixed(1)}" opacity="${(1 - tt).toFixed(2)}"/>`;
                 fx += floater(b, e.damage > 0 ? `−${e.damage}` : 'miss', e.damage > 0 ? 'fl-dmg' : 'fl-miss', tt);
                 if (e.damage > 0 && shown(e.attackerId)) fx += floater(a, `dealt ${e.damage}`, 'fl-dealt', tt, -4);
               }
               r.fx = fx;
             },
-            end: () => {
-              if (!applied) { const u = r.units.get(e.targetId); if (u) u.hp = Math.max(0, u.hp - e.damage); }
-              if (e.assault) r.at.delete(e.attackerId);
-              r.fx = '';
-            },
+            end: () => { hit(); r.fx = ''; },
           });
           break;
         }

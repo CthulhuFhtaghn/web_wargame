@@ -253,3 +253,6 @@ body.mobile #lobby { padding: 8px; }
 body.mobile .lobby-box { padding: 12px; }
 body.mobile .lobby-top h1 { font-size: 18px; }
 body.mobile .unit-icon { width: 58px; }
+.clash line { stroke-width: 3; stroke-linecap: round; pointer-events: none; }
+.clash.own line { stroke: #f0d060; }
+.clash.enemy line { stroke: #ff5a4e; }

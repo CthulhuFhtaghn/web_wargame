@@ -27,6 +27,7 @@ export const FORCE_TEMPLATES: ForceTemplate[] = [
   t({ id: 'motorizedRecon', name: 'Motorized Group', kind: 'mechanized', units: ['motorized', 'motorized', 'motorized', 'recon'] }),
   t({ id: 'tankGroup', name: 'Tank Group', kind: 'mechanized', units: ['lightTanks', 'lightTanks', 'mediumTanks'] }),
   t({ id: 'artilleryGroup', name: 'Artillery Group', kind: 'artillery', units: ['artillery', 'artillery'] }),
+  t({ id: 'heavyArtillery', name: 'Heavy Artillery', kind: 'artillery', units: ['heavyHowitzer', 'heavyHowitzer'] }),
 ];
 
 export const forceTemplate = (id: string) => FORCE_TEMPLATES.find((x) => x.id === id);

@@ -1,7 +1,7 @@
 import { hexKey } from './hex.ts';
 import type { Side } from './data.ts';
 import { visibleHexes } from './rules.ts';
-import type { GameState, GameView, TurnEvent, Unit } from './types.ts';
+import type { GameState, GameView, Shell, TurnEvent, Unit } from './types.ts';
 
 /** Enemy standing orders are secret. */
 const publicUnit = (u: Unit, side: Side): Unit => {
@@ -24,7 +24,8 @@ export const viewFor = (state: GameState, side: Side): GameView => {
 /** Build the record of a resolved turn for one side. */
 export const turnRecordFor = (events: TurnEvent[], before: GameState, after: GameState, side: Side): TurnRecord => {
   const visible = eventsFor(events, after, side, before);
-  const mentioned = new Set(visible.flatMap((e) => ('unitId' in e ? [e.unitId] : [e.attackerId, e.targetId])));
+  const mentioned = new Set(visible.flatMap((e) =>
+    'unitId' in e ? [e.unitId] : e.type === 'bombard' ? [e.attackerId, ...e.shells.flatMap((s) => (s.targetId ? [s.targetId] : []))] : [e.attackerId, e.targetId]));
   const seenBefore = new Set(viewFor(before, side).units.map((u) => u.id));
   const start = before.units.filter((u) => seenBefore.has(u.id) || mentioned.has(u.id)).map((u) => publicUnit(u, side));
   return { turn: before.turn, start: structuredClone(start), events: visible };
@@ -36,7 +37,22 @@ export const eventsFor = (events: TurnEvent[], state: GameState, side: Side, bef
   const known = new Set(view.units.map((u) => u.id));
   for (const u of before.units) if (u.side === side) known.add(u.id);
   const sideOf = new Map(before.units.map((u) => [u.id, u.side]));
-  return events.filter((e) => {
+  /** Shells a side may know the result of: its own volley on hexes it saw, and any shell falling on its own units. */
+  const shellKnown = (e: Extract<TurnEvent, { type: 'bombard' }>, s: Shell) =>
+    !!s.targetId && (sideOf.get(s.targetId) === side || (sideOf.get(e.attackerId) === side && !!s.seen) || known.has(s.targetId));
+  return events.flatMap((e): TurnEvent[] => {
+    if (e.type !== 'bombard') return keep(e) ? [e] : [];
+    // Area Fire: the firing side always sees where its shells fell, but learns what they hit only in hexes it saw.
+    // The side under fire sees the shells that fell on its units.
+    const own = sideOf.get(e.attackerId) === side;
+    const shells = e.shells
+      .filter((s) => own || shellKnown(e, s))
+      .map((s): Shell => (shellKnown(e, s) ? s : { at: s.at, scattered: s.scattered, damage: 0, seen: own && !!s.seen }));
+    if (!shells.length) return [];
+    return [{ ...e, shells, damage: shells.reduce((sum, s) => sum + s.damage, 0) }];
+  });
+
+  function keep(e: Exclude<TurnEvent, { type: 'bombard' }>): boolean {
     switch (e.type) {
       case 'move':
       case 'moveBlocked':
@@ -44,10 +60,12 @@ export const eventsFor = (events: TurnEvent[], state: GameState, side: Side, bef
       case 'retreat':
         return known.has(e.unitId);
       case 'destroyed':
-        return sideOf.get(e.unitId) === side || known.has(e.unitId) || events.some((x) => x.type === 'attack' && x.targetId === e.unitId && sideOf.get(x.attackerId) === side);
+        return sideOf.get(e.unitId) === side || known.has(e.unitId) ||
+          events.some((x) => (x.type === 'attack' && x.targetId === e.unitId && sideOf.get(x.attackerId) === side) ||
+            (x.type === 'bombard' && x.shells.some((s) => s.targetId === e.unitId && shellKnown(x, s))));
       case 'attack':
       case 'attackFailed':
         return sideOf.get(e.attackerId) === side || sideOf.get(e.targetId) === side;
     }
-  });
+  }
 };

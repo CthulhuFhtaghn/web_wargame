@@ -78,6 +78,7 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | Can't Use Assault |
 | Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire; Can't Cross Rivers; Can't Use Assault |
 | Mortar Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | Mortars ×4 | Indirect Fire; Can't Use Assault |
+| Heavy Howitzer Battalion | 6 | 1 | Wheeled (towed) | Soft | 5 | 1 | 1 | Heavy howitzers (203 mm) ×3 | Indirect Fire; Area Fire; Deploy (2 turns); No Return Fire; Can't Cross Rivers; Can't Use Assault |
 
 ### Player weapon profiles
 
@@ -93,6 +94,7 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | AT guns | 45 | 55 | 3 | 2 | Anti-Tank |
 | Howitzers | 35 | 30 | 2 | 2–8 | Field Artillery |
 | Mortars | 30 | 10 | 1 | 2–4 | Mortar Battalion |
+| Heavy howitzers (203 mm) | 45 | 65 | 4 | 3–12 | Heavy Howitzer Battalion (Area Fire, scatter 10% + 4% per hex, max 60%) |
 
 ## Monster units
 
@@ -123,10 +125,20 @@ Only player units have special abilities. Passive abilities are always on; toggl
 | Breakthrough | Light tanks, Medium Tanks | Togglable | Move into a hex just vacated by a destroyed or retreating enemy, ignoring enemy zones of control for that move. |
 | Disengage | Recon Battalion | Passive | Ignores enemy zones of control when leaving an adjacent hex. |
 | Indirect Fire | Field Artillery, Mortar Battalion | Passive | Fires at any visible hex within weapon range; no line of sight needed. |
-| Deploy | Field Artillery | Passive | Cannot fire in a turn it has moved. |
-| No Return Fire | Field Artillery | Passive | A unit attacked by Field Artillery cannot fire back at it, and Field Artillery never fires back when it is attacked. |
-| Can't Cross Rivers | Motorized Infantry, Light Tanks, Medium Tanks, Recon Battalion, Field Artillery | Passive | Vehicles cross a river only by a bridge. |
-| Can't Use Assault | Anti-Tank Battalion, Field Artillery, Mortar Battalion | Passive | The unit attacks only by fire, never by assault. |
+| Deploy | Field Artillery, Heavy Howitzer Battalion | Passive | Cannot fire in a turn it has moved. Heavy Howitzers pack up when they move (or retreat) and must then stand still for 2 full turns before they can fire again. They start a battle deployed. |
+| Area Fire | Heavy Howitzer Battalion | Passive | Fires at a hex, not at a unit: any hex within weapon range, seen or in the fog of war. Each shell may scatter into a neighbouring hex (see Area Fire below). |
+| No Return Fire | Field Artillery, Heavy Howitzer Battalion | Passive | A unit attacked by this artillery cannot fire back at it, and the artillery never fires back when it is attacked. |
+| Can't Cross Rivers | Motorized Infantry, Light Tanks, Medium Tanks, Recon Battalion, Field Artillery, Heavy Howitzer Battalion | Passive | Vehicles cross a river only by a bridge. |
+| Can't Use Assault | Anti-Tank Battalion, Field Artillery, Mortar Battalion, Heavy Howitzer Battalion | Passive | The unit attacks only by fire, never by assault. |
+
+## Area Fire (heavy artillery)
+
+Corps artillery shells a **hex**, not a unit. The order is given on any hex within weapon range (3–12 for the Heavy Howitzer), whether the side sees it or not, so it can fire into the fog of war.
+
+- **Scatter, per shell.** Every shell of the volley rolls separately. With the scatter chance it lands in a random neighbouring hex of the map instead of the aimed one. Scatter chance = min(max, base + per-hex × distance); for the 203 mm howitzer 10% + 4% per hex, at most 60% (22% at 3 hexes, 42% at 8, 58% at 12). The chance is shown when the battery is selected and a hex is hovered (on a phone: the first tap aims, the second fires), and on the order's target mark.
+- **What a shell hits.** A shell falls on one random unit in the hex where it lands, of **either side**: a scattered shell can hit friendly units next to the target. That unit then rolls hit and armor save as usual (hit chance with the normal range penalty, cover and defend bonus; damage cap applies). A shell on an empty hex does nothing.
+- **What the player learns.** The firing side always sees where its shells fell. It learns what they hit only in hexes it saw during the fire phase. The side under fire sees the shells that hit its units.
+- Area Fire is resolved with the other fire, at the same time; nobody fires back at it.
 
 ## Balance notes
 
@@ -142,6 +154,7 @@ These are first-pass numbers; expected damage per turn below is the main thing t
 | Anti-Tank → Hermit Tank | 5.3 | 12 |
 | Medium Tanks → Hermit Tank | 2.3 | 12 |
 | Hermit Tank → Medium Tanks | 4.6 | 8 |
+| Heavy Howitzers → Hermit Tank, 8 hexes, open | 3.4 if no shell scatters, ≈ 2.0 with the 42% scatter | 12 |
 
 The Hermit Tank takes more than half of a Medium Tank battalion's HP in one turn, so players should meet it with AT guns and artillery rather than tanks.
 

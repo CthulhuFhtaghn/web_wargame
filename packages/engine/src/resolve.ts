@@ -1,15 +1,16 @@
 import { hexDistance, hexKey, neighbors as neighborsOf, type Hex } from './hex.ts';
+import { UNIT_TYPES } from './data.ts';
 import { createRng } from './rng.ts';
 import {
-  damagePerHit, firesBackAt, hasAbility, hasLineOfFire, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
+  areaWeaponsInRange, bombardError, damagePerHit, firesBackAt, onMap, scatterChance, hasAbility, hasLineOfFire, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
-import type { GameState, Order, TurnEvent, Unit } from './types.ts';
+import type { GameState, Order, Shell, TurnEvent, Unit } from './types.ts';
 import { updateVictory } from './victory.ts';
 
 /**
  * Resolves one simultaneous turn (WEGO): all orders in `state.orders` are executed together.
  * 1. Movement on a shared timeline (faster units arrive first), partial moves when blocked.
- * 2. Fire: every attack (and return fire) uses health from the start of the fire phase,
+ * 2. Fire: every attack (and return fire) and every Area Fire volley uses health from the start of the fire phase,
  *    damage is applied at the end, so both sides shoot "at the same time".
  *    Exception: in an assault the defender fires first and the assaulter shoots with what is left.
  * 3. Units that fell to their retreat threshold fall back one hex.
@@ -152,6 +153,47 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     attacks.push({ attacker, target, assault });
   }
 
+  // Area Fire (heavy artillery): every shell of the volley is aimed at the ordered hex, seen or not.
+  // A shell scatters with the weapon's scatter chance into a random neighbouring hex of the map; it falls on a random
+  // unit standing where it lands (either side: scattered shells can hit friends), which then rolls hit and save as usual.
+  // Nobody fires back at artillery (No Return Fire).
+  for (const attacker of alive()) {
+    const order = orderOf(attacker);
+    if (order?.kind !== 'bombard') continue;
+    const a = snapshot(attacker);
+    if (bombardError(state.map, a, order.hex)) continue; // checked when ordered; nothing changes it before fire
+    const shells: Shell[] = [];
+    let total = 0;
+    const d = hexDistance(a.pos, order.hex);
+    for (const { weapon, count } of areaWeaponsInRange(a, d)) {
+      const scatter = scatterChance(weapon.scatter!, d);
+      for (let i = 0; i < count; i++) {
+        let at = order.hex;
+        let scattered = false;
+        if (rng.next() < scatter) {
+          const around = neighborsOf(order.hex).filter((h) => onMap(state.map, h));
+          if (around.length) { at = around[Math.floor(rng.next() * around.length)]; scattered = true; }
+        }
+        const shell: Shell = { at, scattered, damage: 0, seen: vis[a.side].has(hexKey(at)) };
+        const here = alive().filter((u) => hexKey(u.pos) === hexKey(at) && u.id !== a.id);
+        if (here.length) {
+          const t = snapshot(here[Math.floor(rng.next() * here.length)]);
+          shell.targetId = t.id;
+          const ctx = shotContext(state.map, a, t, defending(t));
+          shell.hit = rng.next() < hitChance(weapon, t, ctx);
+          if (shell.hit) {
+            shell.saved = rng.d100() <= saveChance(weapon, t) * 100;
+            if (!shell.saved) shell.damage = damagePerHit(weapon, t);
+          }
+          damage.set(t.id, (damage.get(t.id) ?? 0) + shell.damage);
+          total += shell.damage;
+        }
+        shells.push(shell);
+      }
+    }
+    events.push({ type: 'bombard', attackerId: a.id, aim: order.hex, shells, damage: total });
+  }
+
   const returnedFire = new Set<string>();
   const noReturn = (a: Unit, t: Unit) => hasAbility(t, 'noReturnFire') || hasAbility(a, 'noReturnFire');
   for (const { attacker, target, assault } of attacks) {
@@ -212,7 +254,18 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     attacker.pos = to;
   }
 
-  // ---------- 5. Cleanup ----------
+  // ---------- 5. Deploy ----------
+  // Units with deployTurns (heavy artillery) pack up when they move or retreat and need that many still turns to fire again.
+  const moved = new Set(events.flatMap((e) => (e.type === 'move' || e.type === 'retreat' || e.type === 'advance' ? [e.unitId] : [])));
+  for (const u of alive()) {
+    const turns = UNIT_TYPES[u.type]?.deployTurns;
+    if (!turns) continue;
+    if (moved.has(u.id)) u.packed = turns;
+    else if (u.packed) u.packed -= 1;
+    if (!u.packed) delete u.packed;
+  }
+
+  // ---------- 6. Cleanup ----------
   state.units = state.units.filter((u) => u.hp > 0);
   state.orders = {};
   state.turn += 1;

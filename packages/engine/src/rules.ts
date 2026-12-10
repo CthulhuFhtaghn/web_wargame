@@ -2,7 +2,7 @@ import { edgeKey, hexDistance, hexKey, neighbors, type Hex } from './hex.ts';
 import {
   BRIDGE_ASSAULT_PENALTY, CITY_INFANTRY_CLOSE_COMBAT_BONUS, CITY_VEHICLE_COVER, DEFEND_BONUS, HEAVY_ARMOR, MOVE_COST, OVERLAY_COVER, RANGE_PENALTY_PER_HEX,
   RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, ROAD_MOVE_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
-  type Ability, type Overlay, type Side, type UnitType, type WeaponProfile,
+  type Ability, type Overlay, type Scatter, type Side, type UnitType, type WeaponProfile,
 } from './data.ts';
 import type { GameMap, Order, ReturnFireMode, Stance, Unit } from './types.ts';
 import { hasLineOfSight } from './los.ts';
@@ -57,8 +57,9 @@ export const weaponsInRange = (u: Unit, distance: number, closeCombat = false) =
 
 export const hasMeleeWeapons = (u: Unit) => unitType(u).weapons.some(({ weapon }) => WEAPONS[weapon].melee);
 
-/** Can `u` attack `target` at all: by fire, or by assault if adjacent. */
+/** Can `u` attack `target` at all: by fire, or by assault if adjacent. Area Fire units shell hexes instead (see bombardError). */
 export const canAttack = (u: Unit, target: Unit) => {
+  if (hasAbility(u, 'areaFire')) return false;
   const d = hexDistance(u.pos, target.pos);
   return weaponsInRange(u, d).length > 0 || (d === 1 && !hasAbility(u, 'cantAssault') && weaponsInRange(u, d, true).length > 0);
 };
@@ -81,6 +82,58 @@ export const coverFor = (map: GameMap, u: Unit, at: Hex = u.pos): number => {
   const t = terrainAt(map, at);
   const base = t === 'city' && isVehicle(u) ? CITY_VEHICLE_COVER : TERRAIN_COVER[t] ?? 0;
   return base + overlaysAt(map, at).reduce((sum, o) => sum + OVERLAY_COVER[o], 0);
+};
+
+// ---------- Area Fire and Deploy ----------
+
+/** Chance (0..1) that one shell scatters into a neighbouring hex at distance `d`. */
+export const scatterChance = (sc: Scatter, d: number): number => Math.min(sc.max, sc.base + sc.perHex * d) / 100;
+
+/** Area Fire weapons of `u` that reach distance `d` (with their current counts). */
+export const areaWeaponsInRange = (u: Unit, d: number) =>
+  currentWeapons(u).filter((w) => w.count > 0 && w.weapon.scatter && d >= w.weapon.minRange && d <= w.weapon.maxRange);
+
+/** Range band of a unit's Area Fire weapons (null if it has none). */
+export const areaFireRange = (u: Unit): { min: number; max: number } | null => {
+  const ws = unitType(u).weapons.map(({ weapon }) => WEAPONS[weapon]).filter((w) => w.scatter);
+  if (!ws.length) return null;
+  return { min: Math.min(...ws.map((w) => w.minRange)), max: Math.max(...ws.map((w) => w.maxRange)) };
+};
+
+/** Scatter chance (0..1) of `u`'s volley at a hex: the worst of its Area Fire weapons that reach it, null if none reach. */
+export const scatterAt = (u: Unit, h: Hex): number | null => {
+  const d = hexDistance(u.pos, h);
+  const ws = areaWeaponsInRange(u, d);
+  return ws.length ? Math.max(...ws.map((w) => scatterChance(w.weapon.scatter!, d))) : null;
+};
+
+/** Deploy: turns the unit still has to stand still before it can fire (0 = ready). */
+export const packedTurns = (u: Unit) => u.packed ?? 0;
+
+/** Why `u` can't shell hex `h` this turn (null if it can). No sight needed: Area Fire may shell hexes in the fog of war. */
+export const bombardError = (map: GameMap, u: Unit, h: Hex): string | null => {
+  if (!hasAbility(u, 'areaFire')) return "This unit can't use Area Fire";
+  if (!onMap(map, h)) return 'Hex is off the map';
+  if (packedTurns(u) > 0) return `Deploying: can fire in ${packedTurns(u)} turn${packedTurns(u) === 1 ? '' : 's'}`;
+  const d = hexDistance(u.pos, h);
+  if (areaWeaponsInRange(u, d).length === 0) {
+    const r = areaFireRange(u)!;
+    return d < r.min ? `Too close: minimum range ${r.min}` : `Out of range: maximum ${r.max}`;
+  }
+  return null;
+};
+
+/**
+ * Expected HP removed from `target` by one shell of `w` that lands in its hex (the target picked among `inHex` units).
+ * Used by the UI preview: P(no scatter) x P(this unit is the one hit) x P(hit) x P(no save) x damage.
+ */
+export const expectedShellDamage = (map: GameMap, attacker: Unit, target: Unit, inHex: number, targetDefending: boolean): number => {
+  const d = hexDistance(attacker.pos, target.pos);
+  const ctx = shotContext(map, attacker, target, targetDefending);
+  return areaWeaponsInRange(attacker, d).reduce((sum, { weapon, count }) => {
+    const p = hitChance(weapon, target, ctx);
+    return sum + count * (1 - scatterChance(weapon.scatter!, d)) * (1 / Math.max(1, inHex)) * p * (1 - saveChance(weapon, target)) * damagePerHit(weapon, target);
+  }, 0);
 };
 
 // ---------- Visibility ----------
@@ -322,7 +375,14 @@ export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<str
       if (!path) return { ok: false, error: 'Hex is out of reach' };
       return { ok: true, order: order.stopOnContact ? { kind: 'move', path, stopOnContact: true } : { kind: 'move', path } };
     }
+    case 'bombard': {
+      const hex = order.hex && Number.isInteger(order.hex.q) && Number.isInteger(order.hex.r) ? { q: order.hex.q, r: order.hex.r } : null;
+      if (!hex) return { ok: false, error: 'No target hex' };
+      const err = bombardError(map, unit, hex);
+      return err ? { ok: false, error: err } : { ok: true, order: { kind: 'bombard', hex } };
+    }
     case 'attack': {
+      if (hasAbility(unit, 'areaFire')) return { ok: false, error: 'Area Fire: pick a hex to shell' };
       const target = knownUnits.find((u) => u.id === order.targetId);
       if (!target || target.side === unit.side || target.hp <= 0) return { ok: false, error: 'No such target' };
       if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Target is not visible' };

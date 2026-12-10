@@ -5,7 +5,9 @@ export type Order =
   /** path excludes the start hex. stopOnContact: halt as soon as a new enemy comes into this unit's sight. */
   | { kind: 'move'; path: Hex[]; stopOnContact?: boolean }
   /** assault: close combat on an adjacent hex; the attacker advances into it if it is cleared. */
-  | { kind: 'attack'; targetId: string; assault?: boolean };
+  | { kind: 'attack'; targetId: string; assault?: boolean }
+  /** Area Fire (heavy artillery): shell a hex, seen or not. Each shell may scatter into a neighbouring hex. */
+  | { kind: 'bombard'; hex: Hex };
 // No order = defence (+DEFEND_BONUS to resistance).
 
 export interface Unit {
@@ -18,6 +20,8 @@ export interface Unit {
   hp: number;
   /** Standing orders, kept from turn to turn (not part of the turn order). Hidden from the enemy. */
   stance?: Stance;
+  /** Deploy: turns this unit still has to stand still before it can fire (absent or 0 = deployed). */
+  packed?: number;
 }
 
 /** Which attackers a unit fires back at: any, only light (armor < 50, soft included), only heavy, or none. */
@@ -88,7 +92,23 @@ export type TurnEvent =
   | { type: 'advance'; unitId: string; from: Hex; to: Hex }
   | { type: 'retreat'; unitId: string; from: Hex; to: Hex }
   | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'noLineOfSight' | 'targetGone' }
-  | { type: 'destroyed'; unitId: string };
+  | { type: 'destroyed'; unitId: string }
+  | { type: 'bombard'; attackerId: string; aim: Hex; shells: Shell[]; damage: number };
+
+/**
+ * One shell of an Area Fire volley. `at`: where it landed (the aimed hex, or a neighbour if it scattered).
+ * targetId: the unit in that hex it fell on (any side: scattered shells can hit friends), with the hit roll.
+ * seen: the firing side saw that hex during the fire phase (otherwise its player only learns where the shell fell).
+ */
+export interface Shell {
+  at: Hex;
+  scattered: boolean;
+  targetId?: string;
+  hit?: boolean;
+  saved?: boolean;
+  damage: number;
+  seen?: boolean;
+}
 
 /** What one player is allowed to see. */
 export interface GameView {

@@ -133,7 +133,8 @@ export const canPlace = (s: ScenarioFile, c: Cell, side: 'players' | 'monsters',
   const here = unitsIn(s, c).filter((x) => !(ignore && x.index === ignore.index && JSON.stringify(x.owner) === JSON.stringify(ignore.owner)));
   const isPlayers = (o: UnitOwner) => o !== 'monsters';
   if (here.some((x) => isPlayers(x.owner) !== (side === 'players'))) return 'Players and monsters cannot share a hex';
-  if (here.length >= STACK_LIMIT[t]) return `This hex is full: ${t} holds ${STACK_LIMIT[t]}`;
+  // Units riding in a transport take no place.
+  if (here.filter((x) => !x.unit.aboard).length >= STACK_LIMIT[t]) return `This hex is full: ${t} holds ${STACK_LIMIT[t]}`;
   return null;
 };
 
@@ -248,8 +249,20 @@ export const placeTemplate = (
   const start = force.units.length;
   const queue = [...tpl.units];
   for (const cell of cellsAround(s, c, 3)) {
-    for (let here = 0; queue.length && (layout === 'stack' || here < 1) && !canPlace(s, cell, 'players'); here++) {
+    // Transports placed here by this template carry the riders that follow them (motorized infantry in its APCs).
+    let room = 0;
+    for (let here = 0; queue.length && (layout === 'stack' || here < 1);) {
+      const type = UNIT_TYPES[queue[0]];
+      const size = type.transportSize ?? 0;
+      if (size && size <= room) {
+        room -= size;
+        force.units.push({ type: queue.shift()!, at: [cell[0], cell[1]], aboard: true });
+        continue;
+      }
+      if (canPlace(s, cell, 'players')) break;
       force.units.push({ type: queue.shift()!, at: [cell[0], cell[1]] });
+      room += type.transportCapacity ?? 0;
+      here++;
     }
     if (!queue.length) return { force: force.id };
   }

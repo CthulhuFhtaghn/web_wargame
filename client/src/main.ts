@@ -1,8 +1,8 @@
 import {
   UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, OVERLAY_COVER, ROAD_MOVE_COST, CITY_VEHICLE_COVER, CITY_INFANTRY_CLOSE_COMBAT_BONUS, validateOrder, weaponsInRange,
-  canAttack, hasAbility, visibleHexes, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
-  type BattleObjective,
+  canAttack, hasAbility, visibleHexes, whyCantEmbark, whyCantDisembark, plannedPos, isTransport, canRide, passengersOf, freeCapacity, transportCapacity, neighbors, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
+  type BattleObjective, type PassengerMode,
   type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -147,7 +147,9 @@ export function startBattle() {
 
   // ---------- Helpers ----------
   const unitById = (id: string) => view?.units.find((u) => u.id === id);
-  const unitsAt = (k: string) => view?.units.filter((u) => hexKey(u.pos) === k) ?? [];
+  /** Units standing in a hex (passengers ride inside their transport and are not on the map). */
+  const unitsAt = (k: string) => view?.units.filter((u) => hexKey(u.pos) === k && !u.carriedBy) ?? [];
+  const cargoOf = (t: Unit) => (view ? passengersOf(view.units, t) : []);
   /** The unit drawn on top of a stack: the selected one if it is there, otherwise the last one. */
   const topUnitAt = (k: string) => { const here = unitsAt(k); return here.find((u) => u.id === selectedId) ?? here[here.length - 1]; };
   /** In the lobby only units of forces I hold are mine; in battle also those of forces whose player left. */
@@ -168,6 +170,16 @@ export function startBattle() {
     return reachCache.r;
   };
   const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && canAttack(u, t) && hasLineOfFire(view!.map, u, t));
+  /** Hexes a passenger may unload into: its transport's hex and the ones next to it, now or where the transport is going. */
+  const unloadHexes = (p: Unit): Set<string> => {
+    const t = p.carriedBy ? unitById(p.carriedBy) : undefined;
+    if (!t || !view) return new Set();
+    const around = [t.pos, plannedPos(t, view.orders)].flatMap((h) => [h, ...neighbors(h)]);
+    return new Set(around.filter((h) => view!.map.tiles[hexKey(h)] && !whyCantDisembark(view!.map, view!.units, p, h, view!.orders)).map(hexKey));
+  };
+  /** Friendly transports this unit may board now (same or adjacent hex, room, the transport's setting allows it). */
+  const transportsFor = (u: Unit) =>
+    canRide(u) && !u.carriedBy ? view!.units.filter((t) => t.id !== u.id && isTransport(t) && !whyCantEmbark(view!.map, view!.units, u, t, view!.orders)) : [];
   /** Assault is the only way to attack: melee units, or a target reachable only by melee weapons. */
   const assaultOnly = (u: Unit, t: Unit) => mustAssault(u) || weaponsInRange(u, hexDistance(u.pos, t.pos)).length === 0;
   /** Both fire and assault are possible: the order gets an "Assault" option. */
@@ -188,7 +200,7 @@ export function startBattle() {
   function issue(unit: Unit, order: Order | null) {
     if (!view) return;
     if (order) {
-      const check = validateOrder(view.map, view.units, new Set(view.visible), unit, order);
+      const check = validateOrder(view.map, view.units, new Set(view.visible), unit, order, view.orders);
       if (!check.ok) return toast(check.error);
       order = check.order;
       view.orders[unit.id] = order; // optimistic; the server echoes the real state
@@ -221,10 +233,12 @@ export function startBattle() {
     const sel = selected();
     const selMine = !replay && sel && mine(sel) && canIssue();
     const reach = selMine ? reachFor(sel) : null;
+    const unload = selMine && sel.carriedBy ? unloadHexes(sel) : null;
     const targets = new Set(selMine ? targetsFor(sel).map((t) => t.id) : []);
 
     let html = '<defs>' +
       '<marker id="arrow-move" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0d060"/></marker>' +
+      '<marker id="arrow-transport" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6fd39a"/></marker>' +
       '<marker id="arrow-attack" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ff5a4e"/></marker>' +
       '</defs>';
 
@@ -235,6 +249,7 @@ export function startBattle() {
       const hex = parseHexKey(k);
       if (!visible.has(k)) html += `<polygon class="fog" points="${hexCorners(hex)}"/>`;
       if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
+      if (unload?.has(k)) html += `<polygon class="unload" points="${hexCorners(hex)}"/>`;
       if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
     }
     html += objectivesSvg(view.victory);
@@ -251,6 +266,16 @@ export function startBattle() {
         const t = unitById(order.targetId);
         if (t) html += polyline([u.pos, t.pos], order.assault ? 'order-attack order-assault' : 'order-attack', 'arrow-attack', true);
       }
+      if (order.kind === 'embark') {
+        const t = unitById(order.transportId);
+        if (t && hexKey(t.pos) !== hexKey(u.pos)) html += polyline([u.pos, plannedPos(t, view.orders)], 'order-transport', 'arrow-transport', true);
+      }
+      if (order.kind === 'disembark') {
+        const t = u.carriedBy ? unitById(u.carriedBy) : undefined;
+        const from = t ? plannedPos(t, view.orders) : u.pos;
+        if (hexKey(from) !== hexKey(order.to)) html += polyline([from, order.to], 'order-transport', 'arrow-transport');
+        else html += `<circle class="order-transport" cx="${hexCenter(from).x}" cy="${hexCenter(from).y}" r="27"/>`;
+      }
     }
 
     // Path preview under the cursor
@@ -261,7 +286,8 @@ export function startBattle() {
 
     // Units
     // Units: stacks are drawn fanned out, the selected unit on top.
-    const drawn = replay ? [...replay.units.values()].filter((u) => replayOpacity(replay!, u) > 0) : view.units;
+    // Passengers ride inside their transport: only the transport is drawn, with a passenger count.
+    const drawn = (replay ? [...replay.units.values()].filter((u) => replayOpacity(replay!, u) > 0) : view.units).filter((u) => !u.carriedBy);
     const stacks = new Map<string, Unit[]>();
     for (const u of drawn) stacks.set(hexKey(u.pos), [...(stacks.get(hexKey(u.pos)) ?? []), u]);
     for (const here of stacks.values()) {
@@ -299,6 +325,7 @@ export function startBattle() {
       tint: u.side === 'players' ? forceTint(u.owner) : undefined,
       selected: isSel, targetable, locked: u.side === 'players' && !mine(u), offset, at, opacity,
       badge: !order && !replay && u.side === view!.side ? 'defend' : order ? 'order' : undefined,
+      cargo: [...(replay ? replay.units.values() : view!.units)].filter((p) => p.carriedBy === u.id && p.hp > 0).map((p) => ({ unit: p, tint: forceTint(p.owner) })),
     });
   }
 
@@ -331,7 +358,13 @@ export function startBattle() {
     const here = unitsAt(k);
     const sel = selected();
 
-    if (sel && mine(sel) && canIssue()) {
+    if (sel && mine(sel) && canIssue() && sel.carriedBy) {
+      // A passenger: a click on a highlighted hex unloads it there.
+      if (unloadHexes(sel).has(k)) return issue(sel, { kind: 'disembark', to: parseHexKey(k) });
+    } else if (sel && mine(sel) && canIssue()) {
+      // A friendly transport in the next hex: board it.
+      const ride = k !== hexKey(sel.pos) ? transportsFor(sel).find((t) => hexKey(t.pos) === k || hexKey(plannedPos(t, view!.orders)) === k) : undefined;
+      if (ride) return issue(sel, { kind: 'embark', transportId: ride.id });
       const enemies = here.filter((u) => u.side !== sel.side && canAttack(sel, u) && hasLineOfFire(view!.map, sel, u));
       if (enemies.length) {
         // In an enemy stack, aim at the target we expect to hurt most.
@@ -408,6 +441,19 @@ export function startBattle() {
       <li>Off: the unit holds its ground.</li>
     </ul></div>`,
   };
+  HELP.passengers = `<div class="info"><b>Passengers</b> <span class="muted">(standing order, kept every turn)</span>
+    <ul>
+      <li>Who may board this transport: only battalions of its own force, or any friendly battalion (an ally's too).</li>
+    </ul></div>`;
+  HELP.transport = `<div class="info"><b>Transport</b>
+    <ul>
+      <li>A foot battalion boards a friendly transport in its own or the next hex: its order for the turn. It gets in at the end of the turn.</li>
+      <li>Passengers move with the transport. They can't shoot or see, can't be targeted, and the enemy doesn't see them.</li>
+      <li>When the transport takes damage, its passengers suffer too: half of the share of HP the transport lost.</li>
+      <li>To get out, select the passenger and click a highlighted hex: the transport's hex or one next to it (also where the transport is going this turn). It happens at the end of the turn, after fire.</li>
+      <li>If the transport is destroyed, its surviving passengers are left in its hex.</li>
+    </ul></div>`;
+  const PASSENGER_LABEL: Record<PassengerMode, string> = { own: 'Own force only', any: 'Any friendly unit' };
   const RF_LABEL: Record<Stance['returnFire'], string> = { any: 'Any targets', light: 'Light armor only', heavy: 'Heavy armor only', never: 'Never' };
 
   function setStance(u: Unit, patch: Partial<Stance>) {
@@ -480,6 +526,7 @@ export function startBattle() {
   // ---------- Side panels ----------
   const BLOCK_TEXT = { zoc: 'enemy zone of control', occupied: 'path blocked by the enemy', full: 'hex is full', contact: 'enemy spotted' } as const;
   const FAIL_TEXT = { outOfRange: 'target out of range', notVisible: 'target not visible', noLineOfSight: 'no line of sight', targetGone: 'target is gone' } as const;
+  const TRANSPORT_FAIL_TEXT = { tooFar: 'the transport is too far', full: 'the transport is full', notAllowed: 'the transport takes only its own force', transportGone: 'the transport is gone', blocked: 'no room to get out' } as const;
   let historyOpen = false;
 
   /** One line of a unit's history, written from that unit's point of view. */
@@ -489,6 +536,11 @@ export function startBattle() {
       case 'moveBlocked': return e.unitId === id ? `<span class="muted">stopped: ${BLOCK_TEXT[e.reason]}</span>` : null;
       case 'destroyed': return e.unitId === id ? '<b class="bad">destroyed</b>' : null;
       case 'advance': return e.unitId === id ? 'advanced into the captured hex' : null;
+      case 'embark': return e.unitId === id ? `boarded ${label(e.transportId)}` : e.transportId === id ? `took aboard ${label(e.unitId)}` : null;
+      case 'disembark': return e.unitId === id ? `got out of ${label(e.transportId)}` : e.transportId === id ? `unloaded ${label(e.unitId)}` : null;
+      case 'bailOut': return e.unitId === id ? '<span class="bad">transport destroyed: bailed out</span>' : null;
+      case 'passengerHit': return e.unitId === id ? `<span class="bad">took <b>${e.damage}</b> damage inside ${label(e.transportId)}</span>` : null;
+      case 'transportFailed': return e.unitId === id ? `<span class="muted">${label(e.transportId)}: couldn't ${unitById(id)?.carriedBy ? 'get out' : 'board'}, ${TRANSPORT_FAIL_TEXT[e.reason]}</span>` : null;
       case 'retreat': return e.unitId === id ? '<span class="bad">retreated after losses</span>' : null;
       case 'attackFailed': return e.attackerId === id ? `<span class="muted">attack on ${label(e.targetId)} failed: ${FAIL_TEXT[e.reason]}</span>` : null;
       case 'attack':
@@ -517,6 +569,8 @@ export function startBattle() {
   function orderText(o: Order | undefined): string {
     if (!o) return 'defend';
     if (o.kind === 'move') return `move ${o.path.length} hex${o.path.length === 1 ? '' : 'es'}`;
+    if (o.kind === 'embark') return `board: ${label(o.transportId)}`;
+    if (o.kind === 'disembark') return 'unload';
     return `${o.assault ? 'assault' : 'attack'}: ${label(o.targetId)}`;
   }
 
@@ -588,6 +642,7 @@ export function startBattle() {
         <div class="stat"><b>${t.defence}</b><span>defence</span></div>
         <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
         <div class="stat"><b>${t.vision}</b><span>vision</span></div>
+        ${isTransport(u) ? `<div class="stat"><b>${transportCapacity(u) - freeCapacity(view!.units, u)}/${transportCapacity(u)}</b><span>passengers</span></div>` : ''}
         <div class="stat"><b>${hexName(hexKey(u.pos))} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view!.map, u.pos)}</b><span>terrain · units in hex</span></div>
       </div>
       <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
@@ -622,6 +677,7 @@ export function startBattle() {
         if (mine(u) && canIssue() && assaultOptional(u, tgt))
           html += `<div class="order-opt"><label><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault</label><button class="help" data-act="assault-help" title="What does an assault do?">?</button></div>`;
       }
+      html += transportHtml(u, o);
       if (o?.kind === 'move' && mine(u) && canIssue())
         html += `<div class="order-opt"><label><input type="checkbox" data-act="contact" ${o.stopOnContact ? 'checked' : ''}> Stop on contact</label><button class="help" data-help="contact" title="What is this?">?</button></div>`;
       else if (o?.kind === 'move' && o.stopOnContact) html += '<div class="order-sum muted">Stops on contact</div>';
@@ -634,6 +690,8 @@ export function startBattle() {
         <div class="st-row"><span>Return fire</span><select data-act="rf" ${dis}>${(Object.keys(RF_LABEL) as Stance['returnFire'][])
           .map((m) => `<option value="${m}" ${st.returnFire === m ? 'selected' : ''}>${RF_LABEL[m]}</option>`).join('')}</select><button class="help" data-help="returnFire" title="What is this?">?</button></div>
         <div class="st-row"><span>Retreat</span><input type="range" min="0" max="90" step="10" value="${st.retreatAt}" data-act="retreat" ${dis}><b class="st-val">${retreatLabel(st.retreatAt)}</b><button class="help" data-help="retreat" title="What is this?">?</button></div>
+        ${isTransport(u) ? `<div class="st-row"><span>Passengers</span><select data-act="passengers" ${dis}>${(Object.keys(PASSENGER_LABEL) as PassengerMode[])
+          .map((m) => `<option value="${m}" ${st.passengers === m ? 'selected' : ''}>${PASSENGER_LABEL[m]}</option>`).join('')}</select><button class="help" data-help="passengers" title="What is this?">?</button></div>` : ''}
       </div>`;
       if (mine(u)) {
         // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
@@ -665,6 +723,13 @@ export function startBattle() {
       const r = b.getBoundingClientRect();
       openInfo(HELP[b.dataset.help!], r.left, r.bottom + 6);
     }));
+    el.querySelector<HTMLSelectElement>('[data-act=passengers]')?.addEventListener('change', (ev) => setStance(u, { passengers: (ev.target as HTMLSelectElement).value as PassengerMode }));
+    el.querySelectorAll<HTMLElement>('[data-board]').forEach((b) => b.addEventListener('click', () => issue(u, { kind: 'embark', transportId: b.dataset.board! })));
+    el.querySelector('[data-act=unload-here]')?.addEventListener('click', () => {
+      const t = u.carriedBy ? unitById(u.carriedBy) : undefined;
+      if (t) issue(u, { kind: 'disembark', to: plannedPos(t, view!.orders) });
+    });
+    el.querySelectorAll<HTMLElement>('[data-select]').forEach((b) => b.addEventListener('click', () => { selectUnit(b.dataset.select!); render(); }));
     el.querySelector<HTMLSelectElement>('[data-act=rf]')?.addEventListener('change', (ev) => setStance(u, { returnFire: (ev.target as HTMLSelectElement).value as Stance['returnFire'] }));
     const slider = el.querySelector<HTMLInputElement>('[data-act=retreat]');
     // Update the label while dragging; send only on release (a re-render mid-drag would drop the slider).
@@ -672,6 +737,26 @@ export function startBattle() {
     slider?.addEventListener('change', () => setStance(u, { retreatAt: +slider.value }));
     const det = el.querySelector('details');
     det?.addEventListener('toggle', () => { historyOpen = det.open; });
+  }
+
+  /** Transport block of the unit panel: who rides in a transport, where a passenger is, which transports a unit can board. */
+  function transportHtml(u: Unit, o: Order | undefined): string {
+    const can = mine(u) && canIssue();
+    const help = '<button class="help" data-help="transport" title="How does transport work?">?</button>';
+    const row = (x: Unit) => `<div class="unit-row" data-select="${x.id}"><span class="nm">${forceDot(x.owner)}${label(x.id)}</span><span class="muted">${x.hp}/${unitType(x).hp}</span></div>`;
+    if (u.carriedBy) {
+      const t = unitById(u.carriedBy);
+      let html = `<div class="transport"><h3>Aboard ${help}</h3>${t ? row(t) : ''}`;
+      if (can && o?.kind !== 'disembark') html += `<div class="order-sum muted">${isMobile ? 'Tap' : 'Click'} a green hex to get out there, or</div><button data-act="unload-here">Get out in the transport's hex</button>`;
+      return html + '</div>';
+    }
+    if (isTransport(u)) {
+      const cargo = cargoOf(u);
+      return `<div class="transport"><h3>Passengers ${cargo.length}/${transportCapacity(u)} ${help}</h3>${cargo.length ? cargo.map(row).join('') : '<div class="muted">Empty</div>'}</div>`;
+    }
+    const rides = can && o?.kind !== 'embark' ? transportsFor(u) : [];
+    if (!rides.length) return '';
+    return `<div class="transport"><h3>Transport ${help}</h3>${rides.map((t) => `<button data-board="${t.id}">Board ${label(t.id)}</button>`).join(' ')}</div>`;
   }
 
   function renderUnitList() {
@@ -682,7 +767,7 @@ export function startBattle() {
         const o = view!.orders[u.id];
         const t = unitType(u);
         return `<div class="unit-row ${u.id === selectedId ? 'sel' : ''} ${mine(u) ? '' : 'locked'}" data-id="${u.id}">
-          <span class="nm">${forceDot(u.owner)}${label(u.id)}</span><span class="muted">${u.hp}/${t.hp}</span>
+          <span class="nm">${forceDot(u.owner)}${label(u.id)}${u.carriedBy ? ' <span class="muted">(aboard)</span>' : ''}</span><span class="muted">${u.hp}/${t.hp}</span>
           <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : 'defend'}</span></div>`;
       })
       .join('');
@@ -706,6 +791,11 @@ export function startBattle() {
           case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}</div>`;
           case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} ${e.assault ? 'assaults' : '→'} ${label(e.targetId)}${e.returnFire ? ' (return fire)' : ''}: ${e.shots} shots, ${e.hits} hits${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage <b>${e.damage}</b></div>`;
           case 'advance': return `<div>${label(e.unitId)}: advanced into the captured hex</div>`;
+          case 'embark': return `<div>${label(e.unitId)}: boarded ${label(e.transportId)}</div>`;
+          case 'disembark': return `<div>${label(e.unitId)}: got out of ${label(e.transportId)}</div>`;
+          case 'bailOut': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: bailed out of the destroyed ${label(e.transportId)}</div>`;
+          case 'passengerHit': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: hit inside ${label(e.transportId)}, damage <b>${e.damage}</b></div>`;
+          case 'transportFailed': return `<div class="muted">${label(e.unitId)}: ${label(e.transportId)}, ${TRANSPORT_FAIL_TEXT[e.reason]}</div>`;
           case 'retreat': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: retreated after losses</div>`;
           case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}</div>`;
           case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: destroyed</b></div>`;
@@ -1044,6 +1134,47 @@ export function startBattle() {
           });
           break;
         }
+        case 'embark': {
+          const sl = slide(e.unitId, e.from, e.to);
+          steps.push({
+            dur: 450, caption: `${label(e.unitId)}: boards ${label(e.transportId)}`, frame: sl.frame,
+            end: () => { sl.end(); const u = r.units.get(e.unitId); if (u) u.carriedBy = e.transportId; seeAgain(); },
+          });
+          break;
+        }
+        case 'disembark': {
+          const sl = slide(e.unitId, e.from, e.to);
+          const out = () => { const u = r.units.get(e.unitId); if (u?.carriedBy) { delete u.carriedBy; u.pos = e.from; } };
+          steps.push({ dur: 450, caption: `${label(e.unitId)}: gets out of ${label(e.transportId)}`, frame: (t) => { out(); sl.frame(t); }, end: () => { out(); sl.end(); } });
+          break;
+        }
+        case 'passengerHit': {
+          let applied = false;
+          const hit = () => { if (applied) return; applied = true; const u = r.units.get(e.unitId); if (u) u.hp = Math.max(0, u.hp - e.damage); };
+          // The passenger has no counter: the number floats over its transport (or where it stood).
+          const at = () => (r.units.get(e.transportId) ? posOf(e.transportId) : r.units.get(e.unitId) ? hexCenter(r.units.get(e.unitId)!.pos) : null);
+          steps.push({
+            dur: 700, caption: `${label(e.unitId)}: hit inside ${label(e.transportId)}, damage ${e.damage}`,
+            frame: (t) => { hit(); const p = at(); r.fx = p ? floater(p, `−${e.damage} aboard`, 'fl-dmg', t, 14) : ''; },
+            end: () => { hit(); r.fx = ''; },
+          });
+          break;
+        }
+        case 'bailOut': {
+          const out = () => { const u = r.units.get(e.unitId); if (u?.carriedBy) { delete u.carriedBy; u.pos = e.at; seeAgain(); } };
+          steps.push({
+            dur: 600, caption: `${label(e.unitId)}: bails out of the destroyed ${label(e.transportId)}`,
+            frame: (t) => { out(); const p = shown(e.unitId) ? posOf(e.unitId) : null; r.fx = p ? floater(p, 'bailed out', 'fl-stop', t) : ''; },
+            end: () => { out(); r.fx = ''; },
+          });
+          break;
+        }
+        case 'transportFailed':
+          steps.push({
+            dur: 600, caption: `${label(e.unitId)}: ${label(e.transportId)}, ${TRANSPORT_FAIL_TEXT[e.reason]}`,
+            frame: (t) => { const u = r.units.get(e.unitId); const p = u && !u.carriedBy && shown(e.unitId) ? posOf(e.unitId) : r.units.get(e.transportId) ? posOf(e.transportId) : null; r.fx = p ? floater(p, 'no', 'fl-stop', t) : ''; },
+          });
+          break;
         case 'attackFailed':
           steps.push({
             dur: 700, caption: `${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}`,

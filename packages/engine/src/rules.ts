@@ -4,8 +4,9 @@ import {
   RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, ROAD_MOVE_COST, STACK_LIMIT, TERRAIN_COVER, UNIT_TYPES, WEAPONS,
   type Ability, type Overlay, type Side, type UnitType, type WeaponProfile,
 } from './data.ts';
-import type { GameMap, Order, ReturnFireMode, Stance, Unit } from './types.ts';
+import type { GameMap, Order, PassengerMode, ReturnFireMode, Stance, Unit } from './types.ts';
 import { hasLineOfSight } from './los.ts';
+import { whyCantDisembark, whyCantEmbark } from './transport.ts';
 
 export const unitType = (u: Unit): UnitType => {
   const t = UNIT_TYPES[u.type];
@@ -17,13 +18,15 @@ export const hasAbility = (u: Unit, a: Ability) => unitType(u).abilities.include
 
 // ---------- Standing orders ----------
 
-export const DEFAULT_STANCE: Stance = { returnFire: 'any', retreatAt: 0 };
+export const DEFAULT_STANCE: Required<Stance> = { returnFire: 'any', retreatAt: 0, passengers: 'own' };
+export const PASSENGER_MODES: PassengerMode[] = ['own', 'any'];
 export const RETURN_FIRE_MODES: ReturnFireMode[] = ['any', 'light', 'heavy', 'never'];
-export const stanceOf = (u: Unit): Stance => ({ ...DEFAULT_STANCE, ...u.stance });
+export const stanceOf = (u: Unit): Required<Stance> => ({ ...DEFAULT_STANCE, ...u.stance });
 /** Clean up a stance sent by a client. retreatAt is a whole percentage 0–90 in steps of 10. */
 export const normalizeStance = (s: Partial<Stance> | undefined): Stance => ({
   returnFire: RETURN_FIRE_MODES.includes(s?.returnFire as ReturnFireMode) ? s!.returnFire! : 'any',
   retreatAt: Math.max(0, Math.min(90, Math.round((Number(s?.retreatAt) || 0) / 10) * 10)),
+  passengers: PASSENGER_MODES.includes(s?.passengers as PassengerMode) ? s!.passengers! : 'own',
 });
 export const isHeavy = (u: Unit) => unitType(u).armor >= HEAVY_ARMOR;
 /** Does `u`'s return-fire setting let it fire back at `attacker`? */
@@ -57,8 +60,9 @@ export const weaponsInRange = (u: Unit, distance: number, closeCombat = false) =
 
 export const hasMeleeWeapons = (u: Unit) => unitType(u).weapons.some(({ weapon }) => WEAPONS[weapon].melee);
 
-/** Can `u` attack `target` at all: by fire, or by assault if adjacent. */
+/** Can `u` attack `target` at all: by fire, or by assault if adjacent. Nobody fights from inside a transport. */
 export const canAttack = (u: Unit, target: Unit) => {
+  if (u.carriedBy || target.carriedBy) return false;
   const d = hexDistance(u.pos, target.pos);
   return weaponsInRange(u, d).length > 0 || (d === 1 && !hasAbility(u, 'cantAssault') && weaponsInRange(u, d, true).length > 0);
 };
@@ -89,10 +93,10 @@ export const coverFor = (map: GameMap, u: Unit, at: Hex = u.pos): number => {
 export const canSeeHex = (map: GameMap, from: Hex, vision: number, h: Hex) =>
   hexDistance(from, h) <= vision && hasLineOfSight(map, from, h);
 
-/** Hexes seen by a side: within vision range of any of its units, with a clear line of sight. */
+/** Hexes seen by a side: within vision range of any of its units, with a clear line of sight. Passengers see nothing. */
 export const visibleHexes = (map: GameMap, units: Unit[], side: Side): Set<string> => {
   const seen = new Set<string>();
-  const own = units.filter((u) => u.side === side && u.hp > 0);
+  const own = units.filter((u) => u.side === side && u.hp > 0 && !u.carriedBy);
   for (const key of Object.keys(map.tiles)) {
     const [q, r] = key.split(',').map(Number);
     if (own.some((u) => canSeeHex(map, u.pos, unitType(u).vision, { q, r }))) seen.add(key);
@@ -113,16 +117,16 @@ export const hasLineOfFire = (map: GameMap, u: Unit, target: Unit) =>
 export const zocHexes = (units: Unit[], side: Side): Set<string> => {
   const zoc = new Set<string>();
   for (const e of units) {
-    if (e.side === side || e.hp <= 0) continue;
+    if (e.side === side || e.hp <= 0 || e.carriedBy) continue;
     for (const n of neighbors(e.pos)) zoc.add(hexKey(n));
   }
   return zoc;
 };
 
-/** Number of living units of `side` in each hex. */
+/** Number of living units of `side` in each hex (passengers take no slot). */
 export const friendlyCounts = (units: Unit[], side: Side): Map<string, number> => {
   const m = new Map<string, number>();
-  for (const u of units) if (u.side === side && u.hp > 0) m.set(hexKey(u.pos), (m.get(hexKey(u.pos)) ?? 0) + 1);
+  for (const u of units) if (u.side === side && u.hp > 0 && !u.carriedBy) m.set(hexKey(u.pos), (m.get(hexKey(u.pos)) ?? 0) + 1);
   return m;
 };
 
@@ -164,8 +168,10 @@ export interface Reachable {
  */
 export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reachable => {
   const t = unitType(mover);
+  // Passengers move only with their transport.
+  if (mover.carriedBy) return { cost: new Map(), prev: new Map() };
   const zoc = zocHexes(units, mover.side);
-  const others = units.filter((u) => u.hp > 0 && u.id !== mover.id);
+  const others = units.filter((u) => u.hp > 0 && u.id !== mover.id && !u.carriedBy);
   const enemyHexes = new Set(others.filter((u) => u.side !== mover.side).map((u) => hexKey(u.pos)));
   const friends = friendlyCounts(others, mover.side);
   const disengage = hasAbility(mover, 'disengage');
@@ -203,11 +209,11 @@ export const reachableHexes = (map: GameMap, units: Unit[], mover: Unit): Reacha
 
 /** Why `mover` can't step into the adjacent hex `to` this turn (null if it can, or `to` is not adjacent). */
 export const whyCantStep = (map: GameMap, units: Unit[], mover: Unit, to: Hex): string | null => {
-  if (hexDistance(mover.pos, to) !== 1) return null;
+  if (hexDistance(mover.pos, to) !== 1 || mover.carriedBy) return null;
   const terrain = terrainAt(map, to);
   if (!terrain) return null;
   const k = hexKey(to);
-  const others = units.filter((u) => u.hp > 0 && u.id !== mover.id);
+  const others = units.filter((u) => u.hp > 0 && u.id !== mover.id && !u.carriedBy);
   if (others.some((u) => u.side !== mover.side && hexKey(u.pos) === k)) return null;
   const cost = stepCost(map, mover, mover.pos, to);
   if (!Number.isFinite(cost)) {
@@ -311,10 +317,24 @@ export type OrderCheck = { ok: true; order: Order } | { ok: false; error: string
  * Validates an order against what the issuing side can see (`knownUnits`).
  * The same function runs on the client (to show legal orders) and on the server (authoritative check).
  * For moves only the destination matters: the path is replaced by the canonical cheapest path.
+ * `orders`: the side's current orders, so a passenger may board or leave a transport where its move order takes it.
  */
-export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<string>, unit: Unit, order: Order): OrderCheck => {
+export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<string>, unit: Unit, order: Order, orders?: Record<string, Order>): OrderCheck => {
   if (unit.hp <= 0) return { ok: false, error: 'Unit is destroyed' };
+  if (unit.carriedBy && order.kind !== 'disembark') return { ok: false, error: 'A passenger can only unload' };
   switch (order.kind) {
+    case 'embark': {
+      const t = knownUnits.find((u) => u.id === order.transportId);
+      if (!t) return { ok: false, error: 'No such transport' };
+      const why = whyCantEmbark(map, knownUnits, unit, t, orders);
+      return why ? { ok: false, error: why } : { ok: true, order: { kind: 'embark', transportId: t.id } };
+    }
+    case 'disembark': {
+      const to = order.to && Number.isFinite(order.to.q) && Number.isFinite(order.to.r) ? { q: order.to.q, r: order.to.r } : null;
+      if (!to) return { ok: false, error: 'Bad hex' };
+      const why = whyCantDisembark(map, knownUnits, unit, to, orders);
+      return why ? { ok: false, error: why } : { ok: true, order: { kind: 'disembark', to } };
+    }
     case 'move': {
       const dest = order.path[order.path.length - 1];
       if (!dest) return { ok: false, error: 'Empty path' };
@@ -324,7 +344,7 @@ export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<str
     }
     case 'attack': {
       const target = knownUnits.find((u) => u.id === order.targetId);
-      if (!target || target.side === unit.side || target.hp <= 0) return { ok: false, error: 'No such target' };
+      if (!target || target.side === unit.side || target.hp <= 0 || target.carriedBy) return { ok: false, error: 'No such target' };
       if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Target is not visible' };
       if (!hasLineOfFire(map, unit, target)) return { ok: false, error: 'No line of sight to the target' };
       const d = hexDistance(unit.pos, target.pos);

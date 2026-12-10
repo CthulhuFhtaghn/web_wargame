@@ -3,6 +3,7 @@
 import { axialToOffset, edgeKey, hexKey, offsetToAxial, parseHexKey, type Hex } from './hex.ts';
 import { OVERLAYS, STACK_LIMIT, UNIT_TYPES, type Overlay, type Side, type Terrain } from './data.ts';
 import { normalizeStance } from './rules.ts';
+import { freeCapacity, transportSize } from './transport.ts';
 import { toBattleVictory } from './victory.ts';
 import type { GameMap, GameState, Stance, Unit } from './types.ts';
 
@@ -41,6 +42,8 @@ export interface ScenarioUnit {
   hp?: number;
   /** Standing orders preset. */
   stance?: Partial<Stance>;
+  /** Starts the battle riding in a transport of the same force in the same hex (e.g. motorized infantry in its APCs). */
+  aboard?: boolean;
 }
 
 /** A group of player units commanded by one player. */
@@ -167,6 +170,13 @@ export const scenarioToState = (s: ScenarioFile, seed = Date.now()): GameState =
     return unit;
   };
   const units = [...s.forces.flatMap((f) => f.units.map(place('players', f.id))), ...s.monsters.map(place('monsters', null))];
+  // Load units marked "aboard" into a transport of their force in the same hex that has room.
+  s.forces.flatMap((f) => f.units).forEach((su, i) => {
+    if (!su.aboard) return;
+    const p = units[i];
+    const t = units.find((x) => x.owner === p.owner && !x.carriedBy && x.id !== p.id && hexKey(x.pos) === hexKey(p.pos) && freeCapacity(units, x) >= transportSize(p));
+    if (t) p.carriedBy = t.id;
+  });
   return {
     name: s.name,
     turn: 1,
@@ -260,6 +270,8 @@ export const validateScenario = (json: unknown, opts: ValidateOptions = {}): Sce
 
   // Units
   const occupants = new Map<string, { side: Side; count: number }>();
+  /** Per force and hex: transport slots needed by units marked aboard, and slots the force's transports there have. */
+  const aboardRoom = new Map<string, { need: number; have: number }>();
   const checkUnit = (su: unknown, side: Side, where: string) => {
     if (!isObj(su)) return errors.push(`${where}: unit must be an object`);
     const type = UNIT_TYPES[su.type as string];
@@ -271,6 +283,20 @@ export const validateScenario = (json: unknown, opts: ValidateOptions = {}): Sce
     if (su.hp !== undefined && (!isInt(su.hp) || su.hp < 1 || su.hp > type.hp)) errors.push(`${where}: hp must be 1..${type.hp}`);
     if (su.stance !== undefined && !isObj(su.stance)) errors.push(`${where}: stance must be an object`);
     const k = su.at.join(',');
+    if (su.aboard !== undefined && su.aboard !== false) {
+      if (su.aboard !== true || side !== 'players') return errors.push(`${where}: aboard must be true or false (player units only)`);
+      if (!type.transportSize) return errors.push(`${where}: ${type.name} can't ride in a transport`);
+      // Passengers take no stacking slot; the room in transports is checked per force below.
+      const room = aboardRoom.get(`${where}|${k}`) ?? { need: 0, have: 0 };
+      room.need += type.transportSize;
+      aboardRoom.set(`${where}|${k}`, room);
+      return;
+    }
+    if (type.transportCapacity) {
+      const room = aboardRoom.get(`${where}|${k}`) ?? { need: 0, have: 0 };
+      room.have += type.transportCapacity;
+      aboardRoom.set(`${where}|${k}`, room);
+    }
     const o = occupants.get(k);
     if (o && o.side !== side) return errors.push(`Players and monsters share hex ${k}`);
     const count = (o?.count ?? 0) + 1;
@@ -291,6 +317,9 @@ export const validateScenario = (json: unknown, opts: ValidateOptions = {}): Sce
       if (!Array.isArray(f.units) || f.units.length === 0) return errors.push(`${label} has no units`);
       f.units.forEach((u) => checkUnit(u, 'players', label));
     });
+  }
+  for (const [key, { need, have }] of aboardRoom) {
+    if (need > have) errors.push(`${key.split('|')[0]}: not enough transport room in hex ${key.split('|')[1]} for the units marked aboard`);
   }
   if (!Array.isArray(json.monsters) || json.monsters.length === 0) errors.push('At least one monster is required');
   else json.monsters.forEach((u) => checkUnit(u, 'monsters', 'Monsters'));

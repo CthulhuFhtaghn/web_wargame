@@ -27,7 +27,7 @@ export interface UnitType {
   /** Short label for the counter on the map. */
   short: string;
   /** Counter symbol family, used by the client to draw a NATO-like icon. */
-  symbol: 'infantry' | 'motorized' | 'armor' | 'recon' | 'antitank' | 'artillery' | 'mortar' | 'monster' | 'monsterHeavy';
+  symbol: 'infantry' | 'motorized' | 'apc' | 'armor' | 'recon' | 'antitank' | 'artillery' | 'mortar' | 'monster' | 'monsterHeavy';
   side: Side;
   hp: number;
   mp: number;
@@ -38,6 +38,10 @@ export interface UnitType {
   vision: number;
   weapons: { weapon: string; count: number }[];
   abilities: Ability[];
+  /** Transport: how many passenger slots it has (see transportSize). Missing = not a transport. */
+  transportCapacity?: number;
+  /** Passenger: how many transport slots it takes. Missing = can't ride in a transport. */
+  transportSize?: number;
 }
 
 const w = (id: string, name: string, accuracy: number, penetration: number, damage: number, maxRange: number, minRange = 1, melee = false): WeaponProfile => ({
@@ -70,10 +74,14 @@ export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
   [
     u({ id: 'infantry', name: 'Infantry Battalion', short: 'INF', symbol: 'infantry', side: 'players',
       hp: 10, mp: 2, moveType: 'foot', armor: 0, defence: 20, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'rifles', count: 8 }, { weapon: 'mg', count: 2 }], abilities: [] }),
+      weapons: [{ weapon: 'rifles', count: 8 }, { weapon: 'mg', count: 2 }], abilities: [], transportSize: 1 }),
+    // Motorized infantry is the riflemen alone: they ride in an APC battalion (see transport.ts) and fight on foot.
     u({ id: 'motorized', name: 'Motorized Infantry', short: 'MOT', symbol: 'motorized', side: 'players',
-      hp: 9, mp: 3, moveType: 'wheeled', armor: 0, defence: 15, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'rifles', count: 6 }, { weapon: 'mg', count: 3 }], abilities: ['cantCrossRivers'] }),
+      hp: 9, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
+      weapons: [{ weapon: 'rifles', count: 6 }, { weapon: 'mg', count: 3 }], abilities: [], transportSize: 1 }),
+    u({ id: 'apc', name: 'APC Battalion', short: 'APC', symbol: 'apc', side: 'players',
+      hp: 6, mp: 3, moveType: 'wheeled', armor: 30, defence: 10, damageCap: 6, vision: 1,
+      weapons: [{ weapon: 'acMg', count: 2 }], abilities: ['cantCrossRivers', 'cantAssault'], transportCapacity: 1 }),
     u({ id: 'lightTanks', name: 'Light Tanks', short: 'LT', symbol: 'armor', side: 'players',
       hp: 8, mp: 4, moveType: 'tracked', armor: 40, defence: 15, damageCap: 8, vision: 2,
       weapons: [{ weapon: 'lightGuns', count: 3 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough', 'cantCrossRivers'] }),
@@ -85,13 +93,13 @@ export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
       weapons: [{ weapon: 'carbines', count: 4 }, { weapon: 'acMg', count: 2 }], abilities: ['disengage', 'cantCrossRivers'] }),
     u({ id: 'antiTank', name: 'Anti-Tank Battalion', short: 'AT', symbol: 'antitank', side: 'players',
       hp: 6, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'atGuns', count: 3 }], abilities: ['cantAssault'] }),
+      weapons: [{ weapon: 'atGuns', count: 3 }], abilities: ['cantAssault'], transportSize: 1 }),
     u({ id: 'artillery', name: 'Field Artillery', short: 'ART', symbol: 'artillery', side: 'players',
       hp: 6, mp: 2, moveType: 'wheeled', armor: 0, defence: 10, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire', 'cantCrossRivers', 'cantAssault'] }),
     u({ id: 'mortars', name: 'Mortar Battalion', short: 'MOR', symbol: 'mortar', side: 'players',
       hp: 6, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'mortars', count: 4 }], abilities: ['indirectFire', 'cantAssault'] }),
+      weapons: [{ weapon: 'mortars', count: 4 }], abilities: ['indirectFire', 'cantAssault'], transportSize: 1 }),
     u({ id: 'crawlers', name: 'Crawlers', short: 'CRW', symbol: 'monster', side: 'monsters',
       hp: 12, mp: 3, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'claws', count: 8 }], abilities: [] }),
@@ -144,3 +152,5 @@ export const BRIDGE_ASSAULT_PENALTY = 10;
 /** Armor at or above this counts as heavy for the return-fire setting; below (soft included) is light. */
 export const HEAVY_ARMOR = 50;
 export const RANGE_PENALTY_PER_HEX = 10;
+/** Share of its current HP a passenger loses when its transport is destroyed (rounded up); it is then put down in that hex. */
+export const BAIL_OUT_LOSS = 0.5;

@@ -14,7 +14,8 @@ import type { TurnRecord } from './protocol.ts';
 /** Fog of war: the server sends each player only what their side can see. */
 export const viewFor = (state: GameState, side: Side): GameView => {
   const visible = visibleHexes(state.map, state.units, side);
-  const units = state.units.filter((u) => u.side === side || visible.has(hexKey(u.pos))).map((u) => publicUnit(u, side));
+  // Enemy passengers are hidden inside their transports.
+  const units = state.units.filter((u) => u.side === side || (!u.carriedBy && visible.has(hexKey(u.pos)))).map((u) => publicUnit(u, side));
   const orders = Object.fromEntries(
     Object.entries(state.orders).filter(([id]) => state.units.find((u) => u.id === id)?.side === side),
   );
@@ -42,6 +43,10 @@ export const eventsFor = (events: TurnEvent[], state: GameState, side: Side, bef
       case 'moveBlocked':
       case 'advance':
       case 'retreat':
+      case 'embark':
+      case 'disembark':
+      case 'bailOut':
+      case 'transportFailed':
         return known.has(e.unitId);
       case 'destroyed':
         return sideOf.get(e.unitId) === side || known.has(e.unitId) || events.some((x) => x.type === 'attack' && x.targetId === e.unitId && sideOf.get(x.attackerId) === side);

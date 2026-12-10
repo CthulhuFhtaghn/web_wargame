@@ -4,6 +4,7 @@ export * from './data.ts';
 export * from './types.ts';
 export * from './rng.ts';
 export * from './rules.ts';
+export * from './transport.ts';
 export * from './resolve.ts';
 export * from './ai.ts';
 export * from './view.ts';

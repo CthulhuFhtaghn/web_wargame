@@ -4,6 +4,8 @@ import {
   damagePerHit, firesBackAt, hasAbility, hasLineOfFire, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
+import { BAIL_OUT_LOSS } from './data.ts';
+import { acceptsPassenger, freeCapacity, transportSize, whyCantLand } from './transport.ts';
 import { updateVictory } from './victory.ts';
 
 /**
@@ -14,6 +16,8 @@ import { updateVictory } from './victory.ts';
  *    Exception: in an assault the defender fires first and the assaulter shoots with what is left.
  * 3. Units that fell to their retreat threshold fall back one hex.
  * 4. Surviving assaulters advance into the cleared target hex.
+ * 5. Passengers get out of transports, then units board them (transport.ts).
+ * Passengers ride along all the time: they stand in their transport's hex and take no part in movement or fire.
  * Pure function: returns a new state, never mutates the input.
  */
 export const resolveTurn = (input: GameState): { state: GameState; events: TurnEvent[] } => {
@@ -21,21 +25,31 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   const rng = createRng(state.rngState);
   const events: TurnEvent[] = [];
   const alive = () => state.units.filter((u) => u.hp > 0);
+  /** Living units on the map (not riding in a transport). */
+  const field = () => alive().filter((u) => !u.carriedBy);
   const orderOf = (u: Unit): Order | undefined => state.orders[u.id];
+  const unitOf = (id: string | undefined) => state.units.find((u) => u.id === id);
+  /** Passengers stand wherever their transport is. */
+  const syncPassengers = () => {
+    for (const p of state.units) {
+      const t = unitOf(p.carriedBy);
+      if (t) p.pos = { ...t.pos };
+    }
+  };
 
   // ---------- 1. Movement ----------
   // Every step of every path gets an arrival time: MP spent so far / unit MP (fraction of the turn).
   // Steps are executed in time order, so faster units get to a contested hex first;
   // on equal time the unit with more MP wins, then a random tie-break.
   // A unit whose next step became impossible stops where it is (it keeps the part it already moved).
-  const movers = alive()
+  const movers = field()
     .map((u) => ({ unit: u, order: orderOf(u) }))
     .filter((m): m is { unit: Unit; order: Extract<Order, { kind: 'move' }> } => m.order?.kind === 'move')
     .map((m) => ({
       unit: m.unit, path: m.order.path, from: m.unit.pos, done: false, travelled: [] as Hex[],
       stopOnContact: !!m.order.stopOnContact,
       // Enemies this unit already saw when the turn began: only new ones count as contact.
-      seen: new Set(alive().filter((e) => e.side !== m.unit.side && sees(state.map, m.unit, e)).map((e) => e.id)),
+      seen: new Set(field().filter((e) => e.side !== m.unit.side && sees(state.map, m.unit, e)).map((e) => e.id)),
       blocked: null as Extract<TurnEvent, { type: 'moveBlocked' }> | null, tie: rng.next(), firstTime: Infinity,
     }));
 
@@ -60,7 +74,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
       m.blocked = { type: 'moveBlocked', unitId: m.unit.id, at, reason };
       m.done = true;
     };
-    const units = alive();
+    const units = field();
     // Stop on contact: a new enemy came into sight (by our move or theirs) before this step.
     if (m.stopOnContact && units.some((e) => e.side !== m.unit.side && !m.seen.has(e.id) && sees(state.map, m.unit, e))) { stop('contact', m.unit.pos); continue; }
     const there = units.filter((u) => u.id !== m.unit.id && hexKey(u.pos) === hexKey(next));
@@ -79,6 +93,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     if (m.travelled.length) events.push({ type: 'move', unitId: m.unit.id, from: m.from, path: m.travelled });
     if (m.blocked) events.push(m.blocked);
   }
+  syncPassengers();
 
   // ---------- 2. Fire ----------
   const startHp = new Map(state.units.map((u) => [u.id, u.hp]));
@@ -126,11 +141,11 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   };
 
   const attacks: { attacker: Unit; target: Unit; assault: boolean }[] = [];
-  for (const attacker of alive()) {
+  for (const attacker of field()) {
     const order = orderOf(attacker);
     if (order?.kind !== 'attack') continue;
     const target = byId.get(order.targetId);
-    if (!target || target.hp <= 0) {
+    if (!target || target.hp <= 0 || target.carriedBy) {
       events.push({ type: 'attackFailed', attackerId: attacker.id, targetId: order.targetId, reason: 'targetGone' });
       continue;
     }
@@ -186,10 +201,22 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     if (u.hp === 0) events.push({ type: 'destroyed', unitId: id });
   }
 
+  // A destroyed transport's passengers bail out: they take losses and land in its hex.
+  for (const p of alive()) {
+    const t = unitOf(p.carriedBy);
+    if (!t || t.hp > 0) continue;
+    const loss = Math.ceil(p.hp * BAIL_OUT_LOSS);
+    p.hp = Math.max(0, p.hp - loss);
+    delete p.carriedBy;
+    p.pos = { ...t.pos };
+    events.push({ type: 'bailOut', unitId: p.id, transportId: t.id, at: p.pos, damage: loss });
+    if (p.hp === 0) events.push({ type: 'destroyed', unitId: p.id });
+  }
+
   // ---------- 3. Retreat on losses ----------
   // A unit that took losses this turn and fell to its retreat threshold falls back one hex, away from the enemy.
   const retreated = new Set<string>();
-  for (const u of alive()) {
+  for (const u of field()) {
     const at = stanceOf(u).retreatAt;
     if (!at || !(damage.get(u.id) ?? 0) || u.hp > (unitType(u).hp * at) / 100) continue;
     const to = retreatHex(u);
@@ -203,7 +230,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   // An assaulter that survived takes the target hex if no enemy is left there and it can step in.
   for (const { attacker, target, assault } of attacks) {
     if (!assault || attacker.hp <= 0 || retreated.has(attacker.id)) continue;
-    const units = state.units.filter((u) => u.hp > 0);
+    const units = field();
     const to = target.pos;
     if (units.some((u) => u.side !== attacker.side && hexKey(u.pos) === hexKey(to))) continue;
     const friends = units.filter((u) => u.side === attacker.side && u.id !== attacker.id && hexKey(u.pos) === hexKey(to)).length;
@@ -212,7 +239,40 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     attacker.pos = to;
   }
 
-  // ---------- 5. Cleanup ----------
+  syncPassengers();
+
+  // ---------- 5. Transport ----------
+  // First passengers get out (freeing room), then units board. Each happens where the transport stands now.
+  const transportFailed = (u: Unit, transportId: string, reason: Extract<TurnEvent, { type: 'transportFailed' }>['reason']) =>
+    events.push({ type: 'transportFailed', unitId: u.id, transportId, reason });
+  const byTie = (list: Unit[]) => list.map((u) => ({ u, tie: rng.next() })).sort((a, b) => a.tie - b.tie).map((x) => x.u);
+  for (const p of byTie(alive().filter((u) => orderOf(u)?.kind === 'disembark'))) {
+    const order = orderOf(p) as Extract<Order, { kind: 'disembark' }>;
+    const t = unitOf(p.carriedBy);
+    if (!t || t.hp <= 0) continue; // already bailed out
+    const units = alive();
+    // The chosen hex if it is still next to the transport, otherwise the transport's own hex.
+    const options = hexDistance(order.to, t.pos) <= 1 ? [order.to, t.pos] : [t.pos];
+    const to = options.find((h) => !whyCantLand(state.map, units, p, t.pos, h));
+    if (!to) { transportFailed(p, t.id, 'blocked'); continue; }
+    delete p.carriedBy;
+    p.pos = { ...to };
+    events.push({ type: 'disembark', unitId: p.id, transportId: t.id, from: { ...t.pos }, to: { ...to } });
+  }
+  for (const p of byTie(alive().filter((u) => orderOf(u)?.kind === 'embark' && !u.carriedBy))) {
+    const order = orderOf(p) as Extract<Order, { kind: 'embark' }>;
+    const t = unitOf(order.transportId);
+    if (!t || t.hp <= 0 || t.carriedBy) { transportFailed(p, order.transportId, 'transportGone'); continue; }
+    const d = hexDistance(p.pos, t.pos);
+    if (d > 1 || (d === 1 && !Number.isFinite(stepCost(state.map, p, p.pos, t.pos)))) { transportFailed(p, t.id, 'tooFar'); continue; }
+    if (!acceptsPassenger(t, p)) { transportFailed(p, t.id, 'notAllowed'); continue; }
+    if (freeCapacity(state.units, t) < transportSize(p)) { transportFailed(p, t.id, 'full'); continue; }
+    events.push({ type: 'embark', unitId: p.id, transportId: t.id, from: { ...p.pos }, to: { ...t.pos } });
+    p.carriedBy = t.id;
+    p.pos = { ...t.pos };
+  }
+
+  // ---------- 6. Cleanup ----------
   state.units = state.units.filter((u) => u.hp > 0);
   state.orders = {};
   state.turn += 1;
@@ -222,7 +282,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
 
   /** Best adjacent hex to fall back to: farther from every enemy, enterable, not full. Ignores ZOC. */
   function retreatHex(u: Unit): Hex | null {
-    const units = alive();
+    const units = field();
     const enemies = units.filter((e) => e.side !== u.side);
     const nearest = (h: Hex) => Math.min(...enemies.map((e) => hexDistance(h, e.pos)));
     const now = nearest(u.pos);

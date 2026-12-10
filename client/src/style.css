@@ -104,6 +104,10 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 .order-badge { fill: #f0d060; stroke: #0b0d10; }
 .hex-hit { fill: transparent; }
 .trail { fill: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 1 6; stroke-linecap: round; opacity: .45; pointer-events: none; }
+.cargo-badge { fill: #2f6f4a; stroke: #0b0d10; stroke-width: 1; pointer-events: none; }
+.cargo-num { fill: #fff; font-size: 9px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.order-transport { fill: none; stroke: #6fd39a; stroke-width: 2.5; stroke-dasharray: 4 4; pointer-events: none; }
+.unload { fill: rgba(111, 211, 154, .22); stroke: #6fd39a; stroke-width: 1.5; pointer-events: none; }
 .stack-badge { fill: #f0d060; stroke: #0b0d10; stroke-width: 1.2; pointer-events: none; }
 .stack-num { font-size: 10px; font-weight: 700; text-anchor: middle; fill: #1b2230; pointer-events: none; }
 .hex-selected { fill: none; stroke: var(--gold); stroke-width: 3; pointer-events: none; }
@@ -256,3 +260,7 @@ body.mobile .unit-icon { width: 58px; }
 .clash line { stroke-width: 3; stroke-linecap: round; pointer-events: none; }
 .clash.own line { stroke: #f0d060; }
 .clash.enemy line { stroke: #ff5a4e; }
+/* Transport block of the unit panel */
+.transport { margin-top: 8px; padding: 8px; border-radius: 6px; background: var(--panel2); }
+.transport h3 { display: flex; gap: 6px; align-items: center; }
+.transport button { margin: 4px 4px 0 0; }

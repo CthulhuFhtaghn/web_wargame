@@ -60,9 +60,9 @@ export const weaponsInRange = (u: Unit, distance: number, closeCombat = false) =
 
 export const hasMeleeWeapons = (u: Unit) => unitType(u).weapons.some(({ weapon }) => WEAPONS[weapon].melee);
 
-/** Can `u` attack `target` at all: by fire, or by assault if adjacent. Nobody fights from inside a transport (but may be shot at there). */
+/** Can `u` attack `target` at all: by fire, or by assault if adjacent. Nobody fights from inside a transport, nor can be shot there. */
 export const canAttack = (u: Unit, target: Unit) => {
-  if (u.carriedBy) return false;
+  if (u.carriedBy || target.carriedBy) return false;
   const d = hexDistance(u.pos, target.pos);
   return weaponsInRange(u, d).length > 0 || (d === 1 && !hasAbility(u, 'cantAssault') && weaponsInRange(u, d, true).length > 0);
 };
@@ -262,12 +262,6 @@ export const riverAssaultPenalty = (map: GameMap, a: Hex, b: Hex): number => {
  * `assault`: the attacker assaults (river penalty applies). `closeCombat`: an assault or fire back at one;
  * player foot units fight better at close quarters in a city.
  */
-/**
- * What protects a unit from fire: itself, or for a passenger its transport (`units` must contain it).
- * A shot at a passenger uses the transport's defence, armor and cover; the damage (with the passenger's damage cap) goes to the passenger.
- */
-export const shellOf = (units: Unit[], u: Unit): Unit => (u.carriedBy ? units.find((x) => x.id === u.carriedBy) ?? u : u);
-
 export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDefending: boolean, assault = false, closeCombat = assault): ShotContext => {
   const distance = hexDistance(attacker.pos, target.pos);
   const inCity = terrainAt(map, attacker.pos) === 'city' || terrainAt(map, target.pos) === 'city';
@@ -304,15 +298,14 @@ export const damagePerHit = (w: WeaponProfile, target: Unit): number => Math.min
  * Expected HP the attacker removes from the target in one turn (used for UI previews and the AI).
  * In an assault melee weapons join in and every miss is rerolled once: P(hit) = 1 - (1 - p)^2.
  * `returnFire` marks fire back at an assault, where melee weapons are used too (without rerolls).
- * `shell`: for a passenger, its transport (see shellOf).
  */
-export const expectedDamage = (attacker: Unit, target: Unit, map: GameMap, targetDefending: boolean, assault = false, returnFire = false, shell: Unit = target): number => {
+export const expectedDamage = (attacker: Unit, target: Unit, map: GameMap, targetDefending: boolean, assault = false, returnFire = false): number => {
   const distance = hexDistance(attacker.pos, target.pos);
-  const ctx = shotContext(map, attacker, shell, targetDefending, assault, assault || returnFire);
+  const ctx = shotContext(map, attacker, target, targetDefending, assault, assault || returnFire);
   return weaponsInRange(attacker, distance, assault || returnFire).reduce((sum, { weapon, count }) => {
-    const p = hitChance(weapon, shell, ctx);
+    const p = hitChance(weapon, target, ctx);
     const pHit = assault ? 1 - (1 - p) ** 2 : p;
-    return sum + count * pHit * (1 - saveChance(weapon, shell)) * damagePerHit(weapon, target);
+    return sum + count * pHit * (1 - saveChance(weapon, target)) * damagePerHit(weapon, target);
   }, 0);
 };
 
@@ -351,7 +344,7 @@ export const validateOrder = (map: GameMap, knownUnits: Unit[], visible: Set<str
     }
     case 'attack': {
       const target = knownUnits.find((u) => u.id === order.targetId);
-      if (!target || target.side === unit.side || target.hp <= 0) return { ok: false, error: 'No such target' };
+      if (!target || target.side === unit.side || target.hp <= 0 || target.carriedBy) return { ok: false, error: 'No such target' };
       if (!visible.has(hexKey(target.pos))) return { ok: false, error: 'Target is not visible' };
       if (!hasLineOfFire(map, unit, target)) return { ok: false, error: 'No line of sight to the target' };
       const d = hexDistance(unit.pos, target.pos);

@@ -24,7 +24,7 @@ export interface Unit {
   stance?: Stance;
   /**
    * Id of the transport this unit rides in. A passenger stands in its transport's hex, moves with it, takes no
-   * stacking slot and can't see or shoot. Fire at it uses the transport's defence and armor.
+   * stacking slot, can't see or shoot, can't be targeted (it suffers when the transport is hit), and the enemy doesn't see it.
    */
   carriedBy?: string;
 }
@@ -103,8 +103,10 @@ export type TurnEvent =
   | { type: 'destroyed'; unitId: string }
   | { type: 'embark'; unitId: string; transportId: string; from: Hex; to: Hex }
   | { type: 'disembark'; unitId: string; transportId: string; from: Hex; to: Hex }
-  /** The transport was destroyed: its passenger takes losses and is put down in the hex. */
-  | { type: 'bailOut'; unitId: string; transportId: string; at: Hex; damage: number }
+  /** The transport took damage: its passenger suffers part of it (data.ts PASSENGER_DAMAGE_SHARE). */
+  | { type: 'passengerHit'; unitId: string; transportId: string; damage: number }
+  /** The transport was destroyed: its surviving passenger is put down in the hex. */
+  | { type: 'bailOut'; unitId: string; transportId: string; at: Hex }
   | { type: 'transportFailed'; unitId: string; transportId: string; reason: TransportFailReason };
 export type TransportFailReason = 'tooFar' | 'full' | 'notAllowed' | 'transportGone' | 'blocked';
 

@@ -153,5 +153,8 @@ export const BRIDGE_ASSAULT_PENALTY = 10;
 /** Armor at or above this counts as heavy for the return-fire setting; below (soft included) is light. */
 export const HEAVY_ARMOR = 50;
 export const RANGE_PENALTY_PER_HEX = 10;
-/** Share of its current HP a passenger loses when its transport is destroyed (rounded up); it is then put down in that hex. */
-export const BAIL_OUT_LOSS = 0.5;
+/**
+ * Passengers suffer with their transport: when it loses a share of its max HP, each passenger loses this part of that
+ * share of its own max HP (rounded, at least 1). APC 6 HP takes 2 -> a 10 HP battalion inside loses round(10 * 2/6 * 0.5) = 2.
+ */
+export const PASSENGER_DAMAGE_SHARE = 0.5;

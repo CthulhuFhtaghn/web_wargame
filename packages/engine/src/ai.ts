@@ -1,5 +1,5 @@
 import { axialToOffset, hexDistance, hexKey, offsetToAxial, parseHexKey, type Hex } from './hex.ts';
-import { canAttack, expectedDamage, hasLineOfFire, mustAssault, pathTo, reachableHexes, shellOf, visibleHexes } from './rules.ts';
+import { canAttack, expectedDamage, hasLineOfFire, mustAssault, pathTo, reachableHexes, visibleHexes } from './rules.ts';
 import type { GameState, Order } from './types.ts';
 import { objectiveHexes } from './victory.ts';
 
@@ -16,7 +16,7 @@ export const planMonsterOrders = (state: GameState): Record<string, Order> => {
   const orders: Record<string, Order> = {};
   const monsters = state.units.filter((u) => u.side === 'monsters' && u.hp > 0);
   const seen = visibleHexes(state.map, state.units, 'monsters');
-  const targets = state.units.filter((u) => u.side === 'players' && u.hp > 0 && seen.has(hexKey(u.pos)));
+  const targets = state.units.filter((u) => u.side === 'players' && u.hp > 0 && !u.carriedBy && seen.has(hexKey(u.pos)));
   // Movement plans may only use what the monsters know: their own units and the players they see.
   const known = state.units.filter((u) => u.side === 'monsters' || targets.includes(u));
   const claimed = new Set<string>();
@@ -28,8 +28,7 @@ export const planMonsterOrders = (state: GameState): Record<string, Order> => {
     if (inRange.length) {
       // Crawlers and the Hermit Tank (melee weapons) always assault.
       const assault = mustAssault(m);
-      const dmg = (t: (typeof inRange)[number]) => expectedDamage(m, t, state.map, false, assault, false, shellOf(state.units, t));
-      inRange.sort((a, b) => dmg(b) - dmg(a));
+      inRange.sort((a, b) => expectedDamage(m, b, state.map, false, assault) - expectedDamage(m, a, state.map, false, assault));
       orders[m.id] = assault ? { kind: 'attack', targetId: inRange[0].id, assault: true } : { kind: 'attack', targetId: inRange[0].id };
       continue;
     }

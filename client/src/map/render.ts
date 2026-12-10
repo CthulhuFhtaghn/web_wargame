@@ -144,8 +144,8 @@ export interface CounterOptions {
   opacity?: number;
   /** Order marker: a shield (no order = defending) or a dot (has an order). */
   badge?: 'defend' | 'order';
-  /** Transports: number of passengers aboard (drawn as a small tag; 0 or missing = none). */
-  cargo?: number;
+  /** Transports: passengers aboard, each drawn as a small token in the counter's corner. */
+  cargo?: { unit: Unit; tint?: string }[];
 }
 
 /** A unit counter: frame, NATO-like symbol, short name and HP bar. */
@@ -165,7 +165,11 @@ export const counterSvg = (u: Unit, o: CounterOptions = {}) => {
   s += `<rect x="-20" y="12.5" width="40" height="3" fill="#3a1d1d"/><rect x="-20" y="12.5" width="${(40 * hpFrac).toFixed(1)}" height="3" fill="${hpColor}"/>`;
   if (o.badge === 'defend') s += '<path class="order-badge" transform="translate(16,-17)" d="M0,-6 L6,-3 L5,4 L0,8 L-5,4 L-6,-3 Z"/>';
   else if (o.badge === 'order') s += '<circle class="order-badge" cx="18" cy="-15" r="4"/>';
-  if (o.cargo) s += `<g transform="translate(-19,-15)"><rect class="cargo-badge" x="-6" y="-6" width="12" height="11" rx="2"/><text class="cargo-num" y="3">${o.cargo}</text></g>`;
+  // Passengers: a small token per unit aboard in the top-left corner (they have no counter of their own on the map).
+  (o.cargo ?? []).forEach(({ unit, tint }, i) => {
+    s += `<g class="cargo" transform="translate(${-20 + i * 6},${-17 + i * 4})"><rect class="cargo-token" x="-8" y="-6" width="16" height="12" rx="2"${tint ? ` style="fill:${tint}"` : ''}/>`
+      + `<g transform="scale(0.5)">${symbolSvg(unitType(unit).symbol)}</g></g>`;
+  });
   return s + '</g>';
 };
 

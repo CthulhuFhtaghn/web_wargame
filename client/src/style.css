@@ -104,8 +104,8 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 .order-badge { fill: #f0d060; stroke: #0b0d10; }
 .hex-hit { fill: transparent; }
 .trail { fill: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 1 6; stroke-linecap: round; opacity: .45; pointer-events: none; }
-.cargo-badge { fill: #2f6f4a; stroke: #0b0d10; stroke-width: 1; pointer-events: none; }
-.cargo-num { fill: #fff; font-size: 9px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.cargo-token { fill: #dfe7f2; stroke: #0b0d10; stroke-width: 1.2; }
+.cargo { pointer-events: none; }
 .order-transport { fill: none; stroke: #6fd39a; stroke-width: 2.5; stroke-dasharray: 4 4; pointer-events: none; }
 .unload { fill: rgba(111, 211, 154, .22); stroke: #6fd39a; stroke-width: 1.5; pointer-events: none; }
 .stack-badge { fill: #f0d060; stroke: #0b0d10; stroke-width: 1.2; pointer-events: none; }

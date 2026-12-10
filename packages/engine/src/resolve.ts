@@ -4,7 +4,7 @@ import {
   damagePerHit, firesBackAt, hasAbility, hasLineOfFire, mustAssault, sees, stanceOf, shotContext, stackLimit, stepCost, unitType, hitChance, saveChance, terrainAt, visibleHexes, weaponsInRange, zocHexes,
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
-import { BAIL_OUT_LOSS } from './data.ts';
+import { PASSENGER_DAMAGE_SHARE } from './data.ts';
 import { acceptsPassenger, freeCapacity, transportSize, whyCantLand } from './transport.ts';
 import { updateVictory } from './victory.ts';
 
@@ -115,14 +115,12 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     const a = snapshot(attacker);
     a.hp = Math.max(0, a.hp - (opts.lossBefore ?? 0));
     const t = snapshot(target);
-    // A passenger is protected by its transport: its defence, armor, cover and defence order count.
-    const shell = target.carriedBy ? snapshot(unitOf(target.carriedBy) ?? target) : t;
     const distance = hexDistance(a.pos, t.pos);
-    const ctx = shotContext(state.map, a, shell, defending(shell), !!opts.assault, !!(opts.assault || opts.closeCombat));
+    const ctx = shotContext(state.map, a, t, defending(t), !!opts.assault, !!(opts.assault || opts.closeCombat));
     let shots = 0, hits = 0, saved = 0, dealt = 0, rerolled = 0;
     for (const { weapon, count } of weaponsInRange(a, distance, !!(opts.assault || opts.closeCombat))) {
-      const p = hitChance(weapon, shell, ctx);
-      const save = saveChance(weapon, shell);
+      const p = hitChance(weapon, t, ctx);
+      const save = saveChance(weapon, t);
       for (let i = 0; i < count; i++) {
         shots++;
         let hit = rng.next() < p;
@@ -147,7 +145,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     const order = orderOf(attacker);
     if (order?.kind !== 'attack') continue;
     const target = byId.get(order.targetId);
-    if (!target || target.hp <= 0) {
+    if (!target || target.hp <= 0 || target.carriedBy) {
       events.push({ type: 'attackFailed', attackerId: attacker.id, targetId: order.targetId, reason: 'targetGone' });
       continue;
     }
@@ -170,8 +168,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   }
 
   const returnedFire = new Set<string>();
-  // Passengers can't shoot, so they never fire back.
-  const noReturn = (a: Unit, t: Unit) => !!t.carriedBy || hasAbility(t, 'noReturnFire') || hasAbility(a, 'noReturnFire');
+  const noReturn = (a: Unit, t: Unit) => hasAbility(t, 'noReturnFire') || hasAbility(a, 'noReturnFire');
   for (const { attacker, target, assault } of attacks) {
     if (assault) {
       // Assault: the defender fires first (melee weapons included, against every assault);
@@ -198,22 +195,29 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     }
   }
 
-  for (const [id, dmg] of damage) {
+  for (const [id, dmg] of [...damage]) {
     const u = byId.get(id)!;
-    u.hp = Math.max(0, u.hp - dmg);
+    const lost = Math.min(u.hp, dmg);
+    u.hp -= lost;
     if (u.hp === 0) events.push({ type: 'destroyed', unitId: id });
+    // Passengers suffer with their transport: a part of the share of HP it lost.
+    if (!lost) continue;
+    for (const p of state.units.filter((x) => x.carriedBy === u.id && x.hp > 0)) {
+      const loss = Math.min(p.hp, Math.max(1, Math.round((unitType(p).hp * lost * PASSENGER_DAMAGE_SHARE) / unitType(u).hp)));
+      p.hp -= loss;
+      damage.set(p.id, (damage.get(p.id) ?? 0) + loss);
+      events.push({ type: 'passengerHit', unitId: p.id, transportId: u.id, damage: loss });
+      if (p.hp === 0) events.push({ type: 'destroyed', unitId: p.id });
+    }
   }
 
-  // A destroyed transport's passengers bail out: they take losses and land in its hex.
+  // A destroyed transport's surviving passengers are put down in its hex.
   for (const p of alive()) {
     const t = unitOf(p.carriedBy);
     if (!t || t.hp > 0) continue;
-    const loss = Math.ceil(p.hp * BAIL_OUT_LOSS);
-    p.hp = Math.max(0, p.hp - loss);
     delete p.carriedBy;
     p.pos = { ...t.pos };
-    events.push({ type: 'bailOut', unitId: p.id, transportId: t.id, at: p.pos, damage: loss });
-    if (p.hp === 0) events.push({ type: 'destroyed', unitId: p.id });
+    events.push({ type: 'bailOut', unitId: p.id, transportId: t.id, at: p.pos });
   }
 
   // ---------- 3. Retreat on losses ----------

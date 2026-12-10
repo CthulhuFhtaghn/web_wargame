@@ -3,9 +3,9 @@
 //   transport's hex or one next to it. Both happen at the end of the turn, after fire.
 // - A transport carries passengers whose transportSize adds up to at most its transportCapacity.
 // - Standing order of the transport: take only units of its own force, or any friendly unit.
-// - Passengers move with the transport, take no stacking slot and can't see or shoot. They can be shot at: the transport's
-//   defence, armor and cover protect them (rules.ts shellOf); the damage goes to the passenger.
-// - If the transport is destroyed, its passengers lose BAIL_OUT_LOSS of their HP and are put down in its hex.
+// - Passengers move with the transport, take no stacking slot, can't see, shoot or be targeted, and are hidden from the enemy.
+// - When the transport takes damage, its passengers lose part of it (PASSENGER_DAMAGE_SHARE).
+// - If the transport is destroyed, its surviving passengers are put down in its hex.
 import { hexDistance, hexKey, type Hex } from './hex.ts';
 import type { GameMap, Order, Unit } from './types.ts';
 import { friendlyCounts, stanceOf, stackLimit, stepCost, unitType } from './rules.ts';

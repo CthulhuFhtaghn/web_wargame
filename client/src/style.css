@@ -88,6 +88,16 @@ table.weapons td { padding: 3px 4px; border-top: 1px solid var(--line); }
 .fort-line { fill: none; stroke: #2b2116; stroke-width: 2.5; stroke-linejoin: round; pointer-events: none; opacity: .9; }
 .fog { fill: #000; opacity: .45; pointer-events: none; }
 .reach { fill: #fff; opacity: .16; pointer-events: none; }
+/* Area Fire: hexes the selected heavy artillery can shell (fog included), the aim mark and where shells may scatter. */
+.barrage-range { fill: #ff8a3d; opacity: .13; pointer-events: none; }
+.aim-mark { pointer-events: none; }
+.aim-mark circle, .aim-mark line { fill: none; stroke: #ff8a3d; stroke-width: 2.5; }
+.aim-mark.order circle, .aim-mark.order line { stroke: #ff5a4e; }
+.aim-mark.replay circle { stroke-dasharray: 4 4; opacity: .8; }
+.scatter-hex { fill: #ff8a3d; fill-opacity: .12; stroke: #ff8a3d; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.aim-mark.order .scatter-hex { fill-opacity: .06; stroke-opacity: .6; }
+.aim-label { font-size: 13px; font-weight: 800; text-anchor: middle; fill: #ffd2ad; paint-order: stroke; stroke: #0b0d10; stroke-width: 3px; }
+.area-info { margin: 8px 0; padding: 6px 8px; border-left: 3px solid #ff8a3d; background: rgba(255,138,61,.08); font-size: 12px; line-height: 1.45; }
 .hover-path { fill: none; stroke: #fff; stroke-width: 3; stroke-dasharray: 2 5; stroke-linecap: round; pointer-events: none; opacity: .8; }
 .counter { cursor: pointer; }
 .counter .body { stroke: #0b0d10; stroke-width: 1.5; }
@@ -136,6 +146,7 @@ button.x { padding: 0 8px; line-height: 22px; font-size: 12px; }
 .fire-line.enemy { stroke: #ff5a4e; }
 .shell { fill: #fff3b0; pointer-events: none; }
 .burst { fill: none; stroke: #ffb347; stroke-width: 3; pointer-events: none; }
+.burst.scattered { stroke: #c9ced6; stroke-dasharray: 5 3; }
 .fl { font-size: 15px; font-weight: 800; text-anchor: middle; paint-order: stroke; stroke: #0b0d10; stroke-width: 3px; pointer-events: none; }
 .fl-dmg { fill: #ff6b61; }
 .fl-miss { fill: #c9ced6; font-size: 13px; }

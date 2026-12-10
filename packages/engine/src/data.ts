@@ -7,7 +7,7 @@ export type Terrain = 'plain' | 'forest' | 'hills' | 'water' | 'city' | 'swamp';
 /** Features that lie on top of the terrain, in a separate map layer. A hex may have several. */
 export type Overlay = 'road' | 'fortification' | 'village';
 export const OVERLAYS: Overlay[] = ['road', 'fortification', 'village'];
-export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire' | 'cantCrossRivers' | 'cantAssault';
+export type Ability = 'breakthrough' | 'disengage' | 'indirectFire' | 'deploy' | 'noReturnFire' | 'cantCrossRivers' | 'cantAssault' | 'areaFire';
 
 export interface WeaponProfile {
   id: string;
@@ -19,6 +19,15 @@ export interface WeaponProfile {
   maxRange: number;
   /** Melee weapons are used only in an assault (and when returning fire against one). */
   melee?: boolean;
+  /** Area Fire weapons: chance (%) that a shell lands in a random neighbouring hex instead of the aimed one, see scatterChance. */
+  scatter?: Scatter;
+}
+
+/** Scatter chance in % at distance d: min(max, base + perHex * d). Rolled for every shell of a volley. */
+export interface Scatter {
+  base: number;
+  perHex: number;
+  max: number;
 }
 
 export interface UnitType {
@@ -38,6 +47,8 @@ export interface UnitType {
   vision: number;
   weapons: { weapon: string; count: number }[];
   abilities: Ability[];
+  /** Deploy: turns the unit must stand still after a move before it can fire again (none = fires at once). */
+  deployTurns?: number;
 }
 
 const w = (id: string, name: string, accuracy: number, penetration: number, damage: number, maxRange: number, minRange = 1, melee = false): WeaponProfile => ({
@@ -57,6 +68,7 @@ export const WEAPONS: Record<string, WeaponProfile> = Object.fromEntries(
     w('atGuns', 'AT guns', 45, 55, 3, 2),
     w('howitzers', 'Howitzers', 35, 30, 2, 8, 2),
     w('mortars', 'Mortars', 30, 10, 1, 4, 2),
+    { ...w('heavyHowitzers', 'Heavy howitzers (203 mm)', 45, 65, 4, 12, 3), scatter: { base: 10, perHex: 4, max: 60 } },
     // Monster weapons
     w('claws', 'Claws', 25, 0, 1, 1, 1, true),
     w('mandibles', 'Mandibles', 35, 20, 1, 1),
@@ -89,6 +101,10 @@ export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
     u({ id: 'artillery', name: 'Field Artillery', short: 'ART', symbol: 'artillery', side: 'players',
       hp: 6, mp: 2, moveType: 'wheeled', armor: 0, defence: 10, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'howitzers', count: 3 }], abilities: ['indirectFire', 'deploy', 'noReturnFire', 'cantCrossRivers', 'cantAssault'] }),
+    u({ id: 'heavyHowitzer', name: 'Heavy Howitzer Battalion', short: 'HH', symbol: 'artillery', side: 'players',
+      hp: 6, mp: 1, moveType: 'wheeled', armor: 0, defence: 5, damageCap: 1, vision: 1,
+      weapons: [{ weapon: 'heavyHowitzers', count: 3 }], abilities: ['indirectFire', 'areaFire', 'deploy', 'noReturnFire', 'cantCrossRivers', 'cantAssault'],
+      deployTurns: 2 }),
     u({ id: 'mortars', name: 'Mortar Battalion', short: 'MOR', symbol: 'mortar', side: 'players',
       hp: 6, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'mortars', count: 4 }], abilities: ['indirectFire', 'cantAssault'] }),

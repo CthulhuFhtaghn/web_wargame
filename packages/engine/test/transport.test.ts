@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   RIVER_BRIDGEHEAD, createDemoBattle, newScenario, placeTemplate, reachableHexes, resolveTurn, scenarioToState, toBattleVictory, unitsIn,
-  validateOrder, validateScenario, viewFor, visibleHexes, zocHexes, type GameState, type Order, type Unit,
+  validateOrder, validateScenario, viewFor, visibleHexes, zocHexes, expectedDamage, shellOf, WEAPONS, type GameState, type Order, type Unit,
 } from '../src/index.ts';
 import { UNIT_TYPES } from '../src/data.ts';
 
@@ -81,15 +81,26 @@ describe('transport', () => {
     expect(state.units.find((u) => u.id === 'ally')!.carriedBy).toBe('apc');
   });
 
-  it('passengers take no stacking slot, cast no ZOC, see nothing and are hidden from the enemy', () => {
-    const s = openBattle([unit('apc', 'apc', 3, 2), unit('inf', 'infantry', 3, 2, { carriedBy: 'apc' }), unit('m', 'crawlers', 4, 2)]);
-    // The monsters see the APC but not who is inside.
-    const monsterView = viewFor(s, 'monsters');
-    expect(monsterView.units.map((u) => u.id).sort()).toEqual(['apc', 'm']);
-    expect(viewFor(s, 'players').units.map((u) => u.id)).toContain('inf');
+  it('passengers take no stacking slot and cast no ZOC; fire at them uses the transport defence and armor', () => {
+    const s = openBattle([unit('apc', 'apc', 3, 2), unit('inf', 'infantry', 3, 2, { carriedBy: 'apc' }), unit('m', 'mediumTanks', 4, 2, { side: 'monsters', owner: null })]);
     expect(zocHexes([s.units[1]], 'monsters').size).toBe(0);
-    // Passengers can't be targeted.
-    expect(validateOrder(s.map, monsterView.units.concat(s.units[1]), new Set(monsterView.visible), s.units[2], { kind: 'attack', targetId: 'inf' }).ok).toBe(false);
+    const monsterView = viewFor(s, 'monsters');
+    expect(monsterView.units.map((u) => u.id).sort()).toEqual(['apc', 'inf', 'm']);
+    expect(validateOrder(s.map, monsterView.units, new Set(monsterView.visible), s.units[2], { kind: 'attack', targetId: 'inf' }).ok).toBe(true);
+    // Coaxial MGs (pen 10) vs APC armor 30: 20% saved; vs APC defence 10 instead of infantry's 20.
+    const inside = expectedDamage(s.units[2], s.units[1], s.map, false, false, false, shellOf(s.units, s.units[1]));
+    const outside = expectedDamage(s.units[2], { ...s.units[1], carriedBy: undefined }, s.map, false);
+    expect(inside).not.toBeCloseTo(outside, 2);
+    const coax = WEAPONS.coaxMg, gun = WEAPONS.mainGuns;
+    const p = (w: typeof coax, def: number) => w.accuracy / (w.accuracy + def);
+    expect(inside).toBeCloseTo(3 * p(coax, 10) * 0.8 * 1 + 2 * p(gun, 10) * 1 * 1, 5);
+    // The damage lands on the passenger, the transport is untouched, and the passenger doesn't fire back.
+    const { state, events } = resolveTurn({ ...s, orders: { m: { kind: 'attack', targetId: 'inf' } } });
+    const hit = events.find((e) => e.type === 'attack' && e.targetId === 'inf');
+    expect(hit).toBeTruthy();
+    expect(events.some((e) => e.type === 'attack' && e.attackerId === 'inf')).toBe(false);
+    expect(state.units.find((u) => u.id === 'apc')!.hp).toBe(6);
+    if (hit?.type === 'attack') expect(state.units.find((u) => u.id === 'inf')?.hp ?? 0).toBe(10 - hit.damage);
   });
 
   it('a destroyed transport puts its passengers down with losses', () => {
@@ -102,7 +113,7 @@ describe('transport', () => {
       expect(bail).toMatchObject({ unitId: 'inf', transportId: 'apc', damage: 5 });
       const inf = state.units.find((u) => u.id === 'inf')!;
       expect(inf.carriedBy).toBeUndefined();
-      expect(inf.hp).toBe(4);
+      expect(inf.hp).toBe(5);
       return;
     }
     throw new Error('the APC never died');
@@ -111,7 +122,7 @@ describe('transport', () => {
   it('scenario: units marked aboard start inside a transport of their force; the bridgehead APCs carry motorized infantry', () => {
     const state = scenarioToState(RIVER_BRIDGEHEAD, 1);
     const riders = state.units.filter((u) => u.carriedBy);
-    expect(riders).toHaveLength(3);
+    expect(riders).toHaveLength(2);
     for (const r of riders) {
       expect(r.type).toBe('motorized');
       const t = state.units.find((u) => u.id === r.carriedBy)!;
@@ -126,9 +137,9 @@ describe('transport', () => {
   it('editor template: Motorized Group puts each rifle battalion into its APC', () => {
     const s = newScenario(10, 10);
     expect(placeTemplate(s, 'motorizedRecon', [4, 4], 'new')).toEqual({ force: 'force1' });
-    expect(s.forces[0].units.filter((u) => u.aboard).map((u) => u.type)).toEqual(['motorized', 'motorized', 'motorized']);
-    // Plain holds 3 units; passengers don't count, so the clicked hex has 3 APCs with their riders.
-    expect(unitsIn(s, [4, 4]).map((x) => x.unit.type)).toEqual(['apc', 'motorized', 'apc', 'motorized', 'apc', 'motorized']);
+    expect(s.forces[0].units.filter((u) => u.aboard).map((u) => u.type)).toEqual(['motorized', 'motorized']);
+    // Passengers take no place: both APCs with their riders fit in the clicked hex.
+    expect(unitsIn(s, [4, 4]).map((x) => x.unit.type)).toEqual(['apc', 'motorized', 'apc', 'motorized']);
     expect(validateScenario({ ...s, monsters: [{ type: 'crawlers', at: [9, 9] }] }).ok).toBe(true);
   });
 });

@@ -24,7 +24,7 @@ export interface Unit {
   stance?: Stance;
   /**
    * Id of the transport this unit rides in. A passenger stands in its transport's hex, moves with it, takes no
-   * stacking slot, can't see, shoot or be shot at, and the enemy doesn't see it.
+   * stacking slot and can't see or shoot. Fire at it uses the transport's defence and armor.
    */
   carriedBy?: string;
 }

@@ -40,11 +40,12 @@ Terrain cover: forest +30, hills +20, city +20 (vehicles −10 instead), swamp 0
 - Return fire: any targets / light armor only (armor below 50, soft included) / heavy armor only / never. Also governs the defender's first shots in an assault.
 - Retreat on losses: a slider from Off to 90% HP. A unit that took losses this turn and is at or below that share of its max HP falls back one hex, to the enterable neighbouring hex farthest from the enemy (ZOC ignored), after the fire phase and before assaulters advance.
 
-**Transport.** Motorized infantry is two units: the riflemen (Motorized Infantry, a foot battalion) and the vehicles that carry them (APC Battalion).
+**Transport.** Motorized infantry is two units: the riflemen (Motorized Infantry, a foot battalion with the stats of an Infantry Battalion) and the vehicles that carry them (APC Battalion: light armor, machine guns). A Motorized Group is 2 Motorized Infantry in 2 APCs.
 - Transports have a capacity, passengers a size: a transport carries passengers whose sizes add up to its capacity. APC capacity 1; Infantry, Motorized Infantry, Anti-Tank and Mortar battalions have size 1. Vehicles and towed artillery can't ride.
 - Embark is a turn order of the passenger: board a friendly transport in its own hex or the next one (also next to where the transport's move order takes it this turn). Disembark is a passenger's order: get out into the transport's hex or a hex next to it (also around where it is going). Both happen at the end of the turn, after fire and retreats: first passengers get out, then units board. If the chosen hex is no longer next to the transport, the passenger gets out in the transport's hex; if there is no room, it stays aboard.
 - The transport can belong to another player of the same side. A transport's standing order decides who may board: only units of its own force (default) or any friendly unit.
-- Passengers move with the transport and take no stacking slot. They have no vision and no zone of control, can't shoot or be targeted, and the enemy doesn't see them. A unit ordered to embark has an order, so it gets no defence bonus that turn.
+- Passengers move with the transport and take no stacking slot. They have no vision and no zone of control and can't shoot (nor fire back). A unit ordered to embark has an order, so it gets no defence bonus that turn.
+- Passengers can be attacked. Such an attack uses the transport's defence, armor (save), cover and defend bonus; the damage goes to the passenger, with the passenger's damage cap.
 - If the transport is destroyed, each passenger loses half of its current HP (rounded up) and is put down in the transport's hex.
 - In a scenario file a unit marked `"aboard": true` starts inside a transport of its force in the same hex.
 
@@ -79,8 +80,8 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | Special abilities |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Infantry Battalion | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2 | — |
-| Motorized Infantry | 9 | 2 | Foot | Soft | 15 | 1 | 1 | Rifles ×6; Machine guns ×3 | Passenger (size 1): rides in an APC Battalion |
-| APC Battalion | 6 | 3 | Wheeled | Armored 30 | 10 | 6 | 1 | Armored-car MGs ×2 | Transport (capacity 1); Can't Cross Rivers; Can't Use Assault |
+| Motorized Infantry | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2 | Passenger (size 1): rides in an APC Battalion |
+| APC Battalion | 6 | 3 | Wheeled | Armored 30 | 10 | 6 | 1 | Machine guns ×2 | Transport (capacity 1); Can't Cross Rivers; Can't Use Assault |
 | Light Tanks | 8 | 4 | Tracked | Armored 40 | 15 | 8 | 2 | Light guns ×3; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
 | Medium Tanks | 8 | 3 | Tracked | Armored 60 | 10 | 8 | 1 | Main guns ×2; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
 | Recon Battalion | 6 | 5 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage; Can't Cross Rivers |
@@ -94,8 +95,8 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | --- | --- | --- | --- | --- | --- |
 | Rifles | 30 | 0 | 1 | 1 | Infantry, Motorized Infantry |
 | Carbines | 25 | 0 | 1 | 1 | Recon |
-| Machine guns | 40 | 10 | 1 | 1 | Infantry, Motorized Infantry |
-| Armored-car MGs | 35 | 10 | 1 | 1 | Recon, APC Battalion |
+| Machine guns | 40 | 10 | 1 | 1 | Infantry, Motorized Infantry, APC Battalion |
+| Armored-car MGs | 35 | 10 | 1 | 1 | Recon |
 | Coaxial MGs | 35 | 10 | 1 | 1 | Light Tanks, Medium Tanks |
 | Light guns | 40 | 25 | 1 | 1 | Light Tanks |
 | Main guns | 45 | 40 | 2 | 2 | Medium Tanks |

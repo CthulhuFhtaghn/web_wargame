@@ -448,7 +448,7 @@ export function startBattle() {
   HELP.transport = `<div class="info"><b>Transport</b>
     <ul>
       <li>A foot battalion boards a friendly transport in its own or the next hex: its order for the turn. It gets in at the end of the turn.</li>
-      <li>Passengers move with the transport. They can't shoot, see or be shot at; the enemy doesn't see them.</li>
+      <li>Passengers move with the transport and can't shoot or see. They can be shot at: the transport's defence, armor and cover protect them.</li>
       <li>To get out, select the passenger and click a highlighted hex: the transport's hex or one next to it (also where the transport is going this turn). It happens at the end of the turn, after fire.</li>
       <li>If the transport is destroyed, its passengers lose half their HP and are left in its hex.</li>
     </ul></div>`;

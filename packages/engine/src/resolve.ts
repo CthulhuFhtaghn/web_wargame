@@ -115,12 +115,14 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     const a = snapshot(attacker);
     a.hp = Math.max(0, a.hp - (opts.lossBefore ?? 0));
     const t = snapshot(target);
+    // A passenger is protected by its transport: its defence, armor, cover and defence order count.
+    const shell = target.carriedBy ? snapshot(unitOf(target.carriedBy) ?? target) : t;
     const distance = hexDistance(a.pos, t.pos);
-    const ctx = shotContext(state.map, a, t, defending(t), !!opts.assault, !!(opts.assault || opts.closeCombat));
+    const ctx = shotContext(state.map, a, shell, defending(shell), !!opts.assault, !!(opts.assault || opts.closeCombat));
     let shots = 0, hits = 0, saved = 0, dealt = 0, rerolled = 0;
     for (const { weapon, count } of weaponsInRange(a, distance, !!(opts.assault || opts.closeCombat))) {
-      const p = hitChance(weapon, t, ctx);
-      const save = saveChance(weapon, t);
+      const p = hitChance(weapon, shell, ctx);
+      const save = saveChance(weapon, shell);
       for (let i = 0; i < count; i++) {
         shots++;
         let hit = rng.next() < p;
@@ -145,7 +147,7 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     const order = orderOf(attacker);
     if (order?.kind !== 'attack') continue;
     const target = byId.get(order.targetId);
-    if (!target || target.hp <= 0 || target.carriedBy) {
+    if (!target || target.hp <= 0) {
       events.push({ type: 'attackFailed', attackerId: attacker.id, targetId: order.targetId, reason: 'targetGone' });
       continue;
     }
@@ -168,7 +170,8 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
   }
 
   const returnedFire = new Set<string>();
-  const noReturn = (a: Unit, t: Unit) => hasAbility(t, 'noReturnFire') || hasAbility(a, 'noReturnFire');
+  // Passengers can't shoot, so they never fire back.
+  const noReturn = (a: Unit, t: Unit) => !!t.carriedBy || hasAbility(t, 'noReturnFire') || hasAbility(a, 'noReturnFire');
   for (const { attacker, target, assault } of attacks) {
     if (assault) {
       // Assault: the defender fires first (melee weapons included, against every assault);

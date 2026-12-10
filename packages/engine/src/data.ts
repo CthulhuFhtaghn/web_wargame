@@ -75,13 +75,14 @@ export const UNIT_TYPES: Record<string, UnitType> = Object.fromEntries(
     u({ id: 'infantry', name: 'Infantry Battalion', short: 'INF', symbol: 'infantry', side: 'players',
       hp: 10, mp: 2, moveType: 'foot', armor: 0, defence: 20, damageCap: 1, vision: 1,
       weapons: [{ weapon: 'rifles', count: 8 }, { weapon: 'mg', count: 2 }], abilities: [], transportSize: 1 }),
-    // Motorized infantry is the riflemen alone: they ride in an APC battalion (see transport.ts) and fight on foot.
+    // Motorized infantry is the riflemen alone, with the stats of an Infantry Battalion: they ride in an APC battalion
+    // (see transport.ts) and fight on foot.
     u({ id: 'motorized', name: 'Motorized Infantry', short: 'MOT', symbol: 'motorized', side: 'players',
-      hp: 9, mp: 2, moveType: 'foot', armor: 0, defence: 15, damageCap: 1, vision: 1,
-      weapons: [{ weapon: 'rifles', count: 6 }, { weapon: 'mg', count: 3 }], abilities: [], transportSize: 1 }),
+      hp: 10, mp: 2, moveType: 'foot', armor: 0, defence: 20, damageCap: 1, vision: 1,
+      weapons: [{ weapon: 'rifles', count: 8 }, { weapon: 'mg', count: 2 }], abilities: [], transportSize: 1 }),
     u({ id: 'apc', name: 'APC Battalion', short: 'APC', symbol: 'apc', side: 'players',
       hp: 6, mp: 3, moveType: 'wheeled', armor: 30, defence: 10, damageCap: 6, vision: 1,
-      weapons: [{ weapon: 'acMg', count: 2 }], abilities: ['cantCrossRivers', 'cantAssault'], transportCapacity: 1 }),
+      weapons: [{ weapon: 'mg', count: 2 }], abilities: ['cantCrossRivers', 'cantAssault'], transportCapacity: 1 }),
     u({ id: 'lightTanks', name: 'Light Tanks', short: 'LT', symbol: 'armor', side: 'players',
       hp: 8, mp: 4, moveType: 'tracked', armor: 40, defence: 15, damageCap: 8, vision: 2,
       weapons: [{ weapon: 'lightGuns', count: 3 }, { weapon: 'coaxMg', count: 3 }], abilities: ['breakthrough', 'cantCrossRivers'] }),

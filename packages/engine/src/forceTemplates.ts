@@ -24,7 +24,7 @@ const t = (x: ForceTemplate): ForceTemplate => x;
 export const FORCE_TEMPLATES: ForceTemplate[] = [
   t({ id: 'rifleAt', name: 'Rifle Group (AT)', kind: 'infantry', units: ['infantry', 'infantry', 'infantry', 'antiTank'] }),
   t({ id: 'rifleMortars', name: 'Rifle Group (Mortars)', kind: 'infantry', units: ['infantry', 'infantry', 'infantry', 'mortars'] }),
-  t({ id: 'motorizedRecon', name: 'Motorized Group', kind: 'mechanized', units: ['apc', 'motorized', 'apc', 'motorized', 'apc', 'motorized', 'recon'] }),
+  t({ id: 'motorizedRecon', name: 'Motorized Group', kind: 'mechanized', units: ['apc', 'motorized', 'apc', 'motorized'] }),
   t({ id: 'tankGroup', name: 'Tank Group', kind: 'mechanized', units: ['lightTanks', 'lightTanks', 'mediumTanks'] }),
   t({ id: 'artilleryGroup', name: 'Artillery Group', kind: 'artillery', units: ['artillery', 'artillery'] }),
 ];

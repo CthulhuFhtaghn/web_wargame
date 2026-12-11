@@ -244,7 +244,7 @@ export function startBattle() {
     }
     html += objectivesSvg(view.victory);
     const kpMap = replay ? replayKeyPoints(replay) : view.map;
-    html += keyPointsSvg(kpMap, 'ring');
+    html += keyPointsSvg(kpMap, 'tint');
 
     // Trails of last turn's movement
     if (!replay) for (const e of lastRecord()?.events ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');

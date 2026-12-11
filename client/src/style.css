@@ -257,9 +257,9 @@ body.mobile .unit-icon { width: 58px; }
 .clash.own line { stroke: #f0d060; }
 .clash.enemy line { stroke: #ff5a4e; }
 
-/* ---------- Key points: ring and badge on the map, panel over the map ---------- */
-.kp-ring { fill: none; stroke-width: 3; opacity: .75; }
-.kp-ring.kp-players { stroke: var(--blue); } .kp-ring.kp-monsters { stroke: var(--red); } .kp-ring.kp-neutral { stroke: #b9b9b9; stroke-dasharray: 3 3; }
+/* ---------- Key points: owner tint and badge on the map, panel over the map ---------- */
+.kp-tint { opacity: .3; }
+.kp-tint.kp-players { fill: var(--blue); } .kp-tint.kp-monsters { fill: var(--red); } .kp-tint.kp-neutral { fill: #b9b9b9; opacity: .18; }
 .kp-badge .kp-disc { fill: #1c2026; stroke-width: 2.2; }
 .kp-badge.kp-players .kp-disc { stroke: var(--blue); } .kp-badge.kp-monsters .kp-disc { stroke: var(--red); } .kp-badge.kp-neutral .kp-disc { stroke: #b9b9b9; }
 .kp-badge.kp-sel .kp-disc { stroke: var(--gold); stroke-width: 3; }

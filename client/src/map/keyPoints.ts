@@ -30,22 +30,22 @@ export const keyPointBadgeAt = (kp: Pick<KeyPoint, 'hex'>) => {
 };
 
 /**
- * Key points: a thin ring inside the hex in the colour of the side that holds it, and a round badge.
+ * Key points: the whole hex tinted in the colour of the side that holds it, and a small round badge in its corner.
  * `interactive`: badges get a hit area (data-kp) so a click opens the key point panel.
- * The ring goes under the units (`layer: 'ring'`), the badges on top of them (`layer: 'badge'`).
+ * The tint goes under the units (`layer: 'tint'`), the badges on top of them (`layer: 'badge'`).
  */
-export const keyPointsSvg = (map: Pick<GameMap, 'keyPoints'>, layer: 'ring' | 'badge', opts: { interactive?: boolean; selected?: string | null } = {}) => {
+export const keyPointsSvg = (map: Pick<GameMap, 'keyPoints'>, layer: 'tint' | 'badge', opts: { interactive?: boolean; selected?: string | null } = {}) => {
   let s = '';
   for (const kp of map.keyPoints ?? []) {
     const cls = controlClass(kp.control);
-    if (layer === 'ring') {
-      s += `<polygon class="kp-ring ${cls}" points="${hexCorners(kp.hex)}" pointer-events="none"/>`;
+    if (layer === 'tint') {
+      s += `<polygon class="kp-tint ${cls}" points="${hexCorners(kp.hex)}" pointer-events="none"/>`;
       continue;
     }
     const { x, y } = keyPointBadgeAt(kp);
     s += `<g class="kp-badge ${cls} ${opts.selected === kp.id ? 'kp-sel' : ''}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})"${opts.interactive ? '' : ' pointer-events="none"'}>` +
       `<title>${escapeHtml(kp.name)} (${KEY_POINT_TYPES[kp.kind]?.name ?? kp.kind})</title>` +
-      `<circle class="kp-disc" r="10"/>${keyPointGlyph(kp.kind)}` +
+      `<circle class="kp-disc" r="8.5"/><g transform="scale(.85)">${keyPointGlyph(kp.kind)}</g>` +
       (opts.interactive ? `<circle class="kp-hit" r="13" data-kp="${escapeHtml(kp.id)}" data-hex="${kp.hex.q},${kp.hex.r}"/>` : '') + '</g>';
   }
   return s;

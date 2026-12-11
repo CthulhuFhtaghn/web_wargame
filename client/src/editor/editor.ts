@@ -361,7 +361,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       const o = victory.objectives[activeObjective];
       if (o && (o.kind === 'hold' || o.kind === 'protect')) for (const hx of o.hexes) html += `<polygon class="ed-active-obj" points="${hexCorners(hx)}"/>`;
     }
-    html += keyPointsSvg(map, 'ring');
+    html += keyPointsSvg(map, 'tint');
     if (selectedCell) html += `<polygon class="hex-selected" points="${hexCorners(cellToHex(selectedCell))}"/>`;
     const units = docUnits();
     const stacks = new Map<string, Unit[]>();

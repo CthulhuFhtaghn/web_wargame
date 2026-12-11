@@ -93,7 +93,17 @@
         [4, 5],
         [12, 9]
       ]
-    }
+    },
+    "keyPoints": [
+      { "id": "hospital", "kind": "hospital", "name": "Town Hospital", "at": [1, 7], "control": "players",
+        "description": "The town hospital took in the wounded from the whole front. Monsters must never reach it: battalions resting here get their losses back." },
+      { "id": "townhall", "kind": "command", "name": "Town Hall", "at": [0, 8], "control": "players",
+        "description": "The brigade staff works from the town hall. Its thick stone walls and the radio on the roof make it the heart of the defence." },
+      { "id": "tower", "kind": "tower", "name": "Hilltop Water Tower", "at": [9, 6],
+        "description": "An old water tower on the hill in the middle of the valley. Whoever sits on top sees both bridges." },
+      { "id": "depot", "kind": "depot", "name": "Railway Depot", "at": [12, 9], "control": "monsters",
+        "description": "Ammunition trains were unloaded here before the monsters came. Take it back and the guns will have shells to spare." }
+    ]
   },
   "forces": [
     {

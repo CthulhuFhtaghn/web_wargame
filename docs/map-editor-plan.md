@@ -13,7 +13,7 @@ Decisions by Egor (2026-12-06): objectives go into the scenario format now; anyo
   - The river is computed from `RIVER_WEST_COL` (the river runs east of this column in each row); bridges are `[col, row]` pairs meaning "the east edge of this hex".
   - Units are `[type, col, row, owner]` tuples; ids `p1…`, `m1…` are assigned in order; HP = full.
   - Slots (`alpha`, `bravo`) and the battle name "River Bridgehead" (in `client/index.html`) are hard-coded.
-- At runtime the map is `GameMap { width, height, tiles: Record<hexKey, Terrain>, rivers: edgeKey[], bridges: edgeKey[], overlays: Record<hexKey, Overlay[]> }` in axial coordinates. In the file, `map.overlays` (optional) lists hexes per overlay: `{ "road": [[col, row], ...], "fortification": [...], "village": [...] }`.
+- At runtime the map is `GameMap { width, height, tiles: Record<hexKey, Terrain>, rivers: edgeKey[], bridges: edgeKey[], overlays: Record<hexKey, Overlay[]> }` in axial coordinates. In the file, `map.overlays` (optional) lists hexes per overlay: `{ "road": [[col, row], ...], "fortification": [...], "village": [...] }`. `map.keyPoints` (optional) lists key points `{ id, kind, name, at, description?, image?, control? }`; at runtime they are `GameMap.keyPoints` with an axial `hex` and the current `control`.
 - `BattleRoom` calls `createDemoBattle()` on start and on `restart`. The offline build runs the same `BattleRoom` inside the tab (`LocalLink`).
 - Victory is fixed in `resolve.ts`: all monsters dead = won, all players dead = lost.
 

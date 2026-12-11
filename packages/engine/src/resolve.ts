@@ -5,6 +5,7 @@ import {
 } from './rules.ts';
 import type { GameState, Order, TurnEvent, Unit } from './types.ts';
 import { updateVictory } from './victory.ts';
+import { updateKeyPoints } from './keyPoints.ts';
 
 /**
  * Resolves one simultaneous turn (WEGO): all orders in `state.orders` are executed together.
@@ -212,8 +213,11 @@ export const resolveTurn = (input: GameState): { state: GameState; events: TurnE
     attacker.pos = to;
   }
 
-  // ---------- 5. Cleanup ----------
+  // ---------- 5. Key points: capture, then healing ----------
   state.units = state.units.filter((u) => u.hp > 0);
+  events.push(...updateKeyPoints(state.map, state.units, (u) => unitType(u).hp));
+
+  // ---------- 6. Cleanup ----------
   state.orders = {};
   state.turn += 1;
   state.rngState = rng.state();

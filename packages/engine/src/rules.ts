@@ -6,6 +6,7 @@ import {
 } from './data.ts';
 import type { GameMap, Order, ReturnFireMode, Stance, Unit } from './types.ts';
 import { hasLineOfSight } from './los.ts';
+import { keyPointEffectsFor } from './keyPoints.ts';
 
 export const unitType = (u: Unit): UnitType => {
   const t = UNIT_TYPES[u.type];
@@ -32,7 +33,9 @@ export const firesBackAt = (u: Unit, attacker: Unit): boolean => {
   return mode === 'any' || (mode === 'light' && !isHeavy(attacker)) || (mode === 'heavy' && isHeavy(attacker));
 };
 /** Can `u` see `other` from where it stands (vision range and line of sight)? */
-export const sees = (map: GameMap, u: Unit, other: Unit) => canSeeHex(map, u.pos, unitType(u).vision, other.pos);
+export const sees = (map: GameMap, u: Unit, other: Unit) => canSeeHex(map, u.pos, visionOf(map, u), other.pos);
+/** Vision range of a unit where it stands: its own, plus a key point's bonus (observation tower, command post). */
+export const visionOf = (map: GameMap, u: Unit): number => unitType(u).vision + (keyPointEffectsFor(map, u).vision ?? 0);
 
 export const enemySide = (s: Side): Side => (s === 'players' ? 'monsters' : 'players');
 
@@ -76,11 +79,11 @@ export const hasOverlay = (map: GameMap, h: Hex, o: Overlay) => overlaysAt(map, 
 
 export const isVehicle = (u: Unit) => unitType(u).moveType !== 'foot';
 
-/** Cover a unit gets in its hex: terrain (vehicles in a city get CITY_VEHICLE_COVER instead) plus overlays. */
+/** Cover a unit gets in its hex: terrain (vehicles in a city get CITY_VEHICLE_COVER instead) plus overlays and a held key point. */
 export const coverFor = (map: GameMap, u: Unit, at: Hex = u.pos): number => {
   const t = terrainAt(map, at);
   const base = t === 'city' && isVehicle(u) ? CITY_VEHICLE_COVER : TERRAIN_COVER[t] ?? 0;
-  return base + overlaysAt(map, at).reduce((sum, o) => sum + OVERLAY_COVER[o], 0);
+  return base + overlaysAt(map, at).reduce((sum, o) => sum + OVERLAY_COVER[o], 0) + (keyPointEffectsFor(map, u, at).cover ?? 0);
 };
 
 // ---------- Visibility ----------
@@ -95,7 +98,7 @@ export const visibleHexes = (map: GameMap, units: Unit[], side: Side): Set<strin
   const own = units.filter((u) => u.side === side && u.hp > 0);
   for (const key of Object.keys(map.tiles)) {
     const [q, r] = key.split(',').map(Number);
-    if (own.some((u) => canSeeHex(map, u.pos, unitType(u).vision, { q, r }))) seen.add(key);
+    if (own.some((u) => canSeeHex(map, u.pos, visionOf(map, u), { q, r }))) seen.add(key);
   }
   return seen;
 };
@@ -242,7 +245,7 @@ export interface ShotContext {
   targetDefending: boolean;
   /** Assault across a river edge: full penalty without a bridge, a smaller one over a bridge. */
   riverPenalty?: number;
-  /** Added to the weapon's accuracy (infantry close combat in a city). */
+  /** Added to the weapon's accuracy (infantry close combat in a city, a held supply depot). */
   accuracyBonus?: number;
 }
 
@@ -260,13 +263,15 @@ export const shotContext = (map: GameMap, attacker: Unit, target: Unit, targetDe
   const distance = hexDistance(attacker.pos, target.pos);
   const inCity = terrainAt(map, attacker.pos) === 'city' || terrainAt(map, target.pos) === 'city';
   const urbanFighter = closeCombat && distance === 1 && inCity && attacker.side === 'players' && !isVehicle(attacker);
+  // Supply depot: units firing from a held depot get more accuracy.
+  const accuracyBonus = (urbanFighter ? CITY_INFANTRY_CLOSE_COMBAT_BONUS : 0) + (keyPointEffectsFor(map, attacker).accuracy ?? 0);
   return {
     distance,
     targetTerrainCover: coverFor(map, target),
     targetDefending,
     // The river only hampers an assault across it, not fire.
     riverPenalty: assault && distance === 1 ? riverAssaultPenalty(map, attacker.pos, target.pos) : 0,
-    ...(urbanFighter ? { accuracyBonus: CITY_INFANTRY_CLOSE_COMBAT_BONUS } : {}),
+    ...(accuracyBonus ? { accuracyBonus } : {}),
   };
 };
 

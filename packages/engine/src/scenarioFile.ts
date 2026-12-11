@@ -4,7 +4,8 @@ import { axialToOffset, edgeKey, hexKey, offsetToAxial, parseHexKey, type Hex } 
 import { OVERLAYS, STACK_LIMIT, UNIT_TYPES, type Overlay, type Side, type Terrain } from './data.ts';
 import { normalizeStance } from './rules.ts';
 import { toBattleVictory } from './victory.ts';
-import type { GameMap, GameState, Stance, Unit } from './types.ts';
+import type { GameMap, GameState, KeyPoint, Stance, Unit } from './types.ts';
+import { KEY_POINT_TYPES, type KeyPointKind } from './keyPoints.ts';
 
 export const SCENARIO_FORMAT = 'wargame-scenario';
 export const SCENARIO_VERSION = 1;
@@ -32,7 +33,28 @@ export interface ScenarioMap {
   bridges: EdgeRef[];
   /** Overlay layer: hexes with a road, a fortification or a village (not on water). Optional; a hex may have several. */
   overlays?: Partial<Record<Overlay, Cell[]>>;
+  /** Key points: special buildings and mission sites, at most one per hex (not on water). Optional. */
+  keyPoints?: ScenarioKeyPoint[];
 }
+
+export interface ScenarioKeyPoint {
+  /** Unique in the file; "capture" objectives refer to it. */
+  id: string;
+  kind: KeyPointKind;
+  name: string;
+  at: Cell;
+  description?: string;
+  /** data:image URL (PNG, JPEG, WebP or GIF), at most KEY_POINT_IMAGE_MAX characters. */
+  image?: string;
+  /** Who holds it at the start (default: nobody). */
+  control?: Side;
+}
+
+/** Longest picture allowed in a key point (characters of its data URL, about 300 KB). */
+export const KEY_POINT_IMAGE_MAX = 400_000;
+const IMAGE_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
+export const KEY_POINT_NAME_MAX = 60;
+export const KEY_POINT_DESCRIPTION_MAX = 1000;
 
 export interface ScenarioUnit {
   type: string;
@@ -58,7 +80,9 @@ export type Objective =
   /** A monster must never end a turn in any of these hexes. */
   | { kind: 'protect'; name?: string; hexes: Cell[] }
   /** Enough player units (or HP) still alive at the turn limit. */
-  | { kind: 'survive'; name?: string; minUnits?: number; minHpPercent?: number };
+  | { kind: 'survive'; name?: string; minUnits?: number; minHpPercent?: number }
+  /** The players control these key points (by id; all of them, or `count`). atEnd: checked only at the turn limit. */
+  | { kind: 'capture'; name?: string; keyPoints: string[]; count?: number; atEnd?: boolean };
 
 export interface Victory {
   /** When reached without a win, the players lose. */
@@ -123,8 +147,17 @@ export const scenarioMapToGameMap = (m: ScenarioMap): GameMap => {
   m.terrain.forEach((line, row) => [...line].forEach((ch, col) => (tiles[hexKey(offsetToAxial(col, row))] = TERRAIN_CHARS[ch])));
   const overlays: Record<string, Overlay[]> = {};
   for (const o of OVERLAYS) for (const c of m.overlays?.[o] ?? []) (overlays[hexKey(cellToHex(c))] ??= []).push(o);
-  return { width: m.width, height: m.height, tiles, rivers: m.rivers.map(edgeRefToKey), bridges: m.bridges.map(edgeRefToKey), overlays };
+  const map: GameMap = { width: m.width, height: m.height, tiles, rivers: m.rivers.map(edgeRefToKey), bridges: m.bridges.map(edgeRefToKey), overlays };
+  if (m.keyPoints?.length) map.keyPoints = m.keyPoints.map(toKeyPoint);
+  return map;
 };
+
+export const toKeyPoint = (k: ScenarioKeyPoint): KeyPoint => ({
+  id: k.id, kind: k.kind, name: k.name, hex: cellToHex(k.at),
+  ...(k.description ? { description: k.description } : {}),
+  ...(k.image ? { image: k.image } : {}),
+  control: k.control ?? null,
+});
 
 export const gameMapToScenarioMap = (m: GameMap): ScenarioMap => {
   const terrain: string[] = [];
@@ -146,6 +179,12 @@ export const gameMapToScenarioMap = (m: GameMap): ScenarioMap => {
     rivers: sortRefs(m.rivers.map(edgeKeyToRef)),
     bridges: sortRefs(m.bridges.map(edgeKeyToRef)),
     ...(Object.keys(overlays).length ? { overlays } : {}),
+    ...(m.keyPoints?.length ? { keyPoints: m.keyPoints.map((k): ScenarioKeyPoint => ({
+      id: k.id, kind: k.kind, name: k.name, at: hexToCell(k.hex),
+      ...(k.description ? { description: k.description } : {}),
+      ...(k.image ? { image: k.image } : {}),
+      ...(k.control ? { control: k.control } : {}),
+    })) } : {}),
   };
 };
 
@@ -258,6 +297,33 @@ export const validateScenario = (json: unknown, opts: ValidateOptions = {}): Sce
     }
   }
 
+  const keyPointIds = new Set<string>();
+  if (map.keyPoints !== undefined) {
+    if (!Array.isArray(map.keyPoints)) errors.push('map.keyPoints must be a list');
+    else {
+      const taken = new Set<string>();
+      map.keyPoints.forEach((k, i) => {
+        if (!isObj(k)) return errors.push(`Key point ${i + 1} must be an object`);
+        const label = typeof k.name === 'string' && k.name.trim() ? `Key point "${k.name}"` : `Key point ${i + 1}`;
+        if (typeof k.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(k.id)) errors.push(`${label}: id must be 1-32 letters, digits, - or _`);
+        else if (keyPointIds.has(k.id)) errors.push(`${label}: id "${k.id}" is used twice`);
+        else keyPointIds.add(k.id);
+        if (typeof k.kind !== 'string' || !(k.kind in KEY_POINT_TYPES)) errors.push(`${label}: unknown kind "${String(k.kind)}"`);
+        if (typeof k.name !== 'string' || !k.name.trim()) errors.push(`${label}: name is required`);
+        else if (k.name.length > KEY_POINT_NAME_MAX) errors.push(`${label}: name is longer than ${KEY_POINT_NAME_MAX} characters`);
+        if (!isCell(k.at) || !inBounds(dims, k.at)) errors.push(`${label} is off the map (${JSON.stringify(k.at)})`);
+        else if (terrainAt(k.at) === 'water') errors.push(`${label} at ${k.at.join(',')} is on water`);
+        else if (taken.has(k.at.join(','))) errors.push(`${label}: hex ${k.at.join(',')} already has a key point`);
+        else taken.add(k.at.join(','));
+        if (k.description !== undefined && (typeof k.description !== 'string' || k.description.length > KEY_POINT_DESCRIPTION_MAX))
+          errors.push(`${label}: description must be text up to ${KEY_POINT_DESCRIPTION_MAX} characters`);
+        if (k.image !== undefined && (typeof k.image !== 'string' || k.image.length > KEY_POINT_IMAGE_MAX || !IMAGE_URL.test(k.image)))
+          errors.push(`${label}: picture must be a PNG, JPEG, WebP or GIF image of at most ${Math.round(KEY_POINT_IMAGE_MAX / 1000)} KB`);
+        if (k.control !== undefined && k.control !== 'players' && k.control !== 'monsters') errors.push(`${label}: control must be "players" or "monsters"`);
+      });
+    }
+  }
+
   // Units
   const occupants = new Map<string, { side: Side; count: number }>();
   const checkUnit = (su: unknown, side: Side, where: string) => {
@@ -326,6 +392,14 @@ export const validateScenario = (json: unknown, opts: ValidateOptions = {}): Sce
             break;
           case 'protect':
             hexes();
+            break;
+          case 'capture':
+            if (!Array.isArray(o.keyPoints) || o.keyPoints.length === 0) errors.push(`${label}: pick at least one key point`);
+            else for (const id of o.keyPoints) if (typeof id !== 'string' || !keyPointIds.has(id)) errors.push(`${label}: no key point with id "${String(id)}"`);
+            if (o.count !== undefined && (!isInt(o.count) || o.count < 1 || (Array.isArray(o.keyPoints) && o.count > o.keyPoints.length)))
+              errors.push(`${label}: count must be from 1 to the number of key points`);
+            if (o.atEnd !== undefined && typeof o.atEnd !== 'boolean') errors.push(`${label}: atEnd must be true or false`);
+            if (o.atEnd && limit === undefined) errors.push(`${label}: "capture by the end" needs a turn limit`);
             break;
           case 'survive':
             if (limit === undefined) errors.push(`${label}: "survive" needs a turn limit`);

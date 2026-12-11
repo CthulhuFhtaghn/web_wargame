@@ -2,13 +2,14 @@ import {
   UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, OVERLAY_COVER, ROAD_MOVE_COST, CITY_VEHICLE_COVER, CITY_INFANTRY_CLOSE_COMBAT_BONUS, validateOrder, weaponsInRange,
   canAttack, hasAbility, visibleHexes, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
-  type BattleObjective,
+  type BattleObjective, KEY_POINT_TYPES, capturedCount, visionOf, type GameMap, type KeyPoint,
   type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
 import { hexCenter, hexCorners, mapPixelSize } from './map/hexdraw.ts';
 import { counterSvg as drawCounter, forceTint as tintOf, hitAreasSvg, objectivesSvg, overlaysSvg, riversSvg, stackSvg, terrainSvg } from './map/render.ts';
 import { MapViewport } from './map/viewport.ts';
+import { CONTROL_TEXT, escapeHtml, keyPointEffectsHtml, keyPointPicture, keyPointsSvg } from './map/keyPoints.ts';
 
 /** The battle screen. Runs once per page (the map editor starts it for a test battle). */
 export function startBattle() {
@@ -30,6 +31,8 @@ export function startBattle() {
   const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; sheetFollowSelection(); };
   const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; sheetFollowSelection(); };
   let hoverKey: string | null = null;
+  /** Key point whose panel is open over the map (by id). */
+  let openKeyPoint: string | null = null;
   /** The player hid the victory/defeat banner. */
   let resultClosed = false;
   let historyLoaded = false;
@@ -148,6 +151,8 @@ export function startBattle() {
   // ---------- Helpers ----------
   const unitById = (id: string) => view?.units.find((u) => u.id === id);
   const unitsAt = (k: string) => view?.units.filter((u) => hexKey(u.pos) === k) ?? [];
+  const keyPointIn = (k: string) => view?.map.keyPoints?.find((p) => hexKey(p.hex) === k);
+  const keyPointName = (id: string) => view?.map.keyPoints?.find((p) => p.id === id)?.name ?? 'key point';
   /** The unit drawn on top of a stack: the selected one if it is there, otherwise the last one. */
   const topUnitAt = (k: string) => { const here = unitsAt(k); return here.find((u) => u.id === selectedId) ?? here[here.length - 1]; };
   /** In the lobby only units of forces I hold are mine; in battle also those of forces whose player left. */
@@ -238,6 +243,8 @@ export function startBattle() {
       if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
     }
     html += objectivesSvg(view.victory);
+    const kpMap = replay ? replayKeyPoints(replay) : view.map;
+    html += keyPointsSvg(kpMap, 'ring');
 
     // Trails of last turn's movement
     if (!replay) for (const e of lastRecord()?.events ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
@@ -272,6 +279,8 @@ export function startBattle() {
 
     // Invisible hit areas on top for clicks/hover
     html += hitAreasSvg(view.map);
+    // Key point badges on top of everything: a click on one opens its panel.
+    html += keyPointsSvg(kpMap, 'badge', { interactive: true, selected: openKeyPoint });
 
     svg.innerHTML = html;
   }
@@ -311,21 +320,87 @@ export function startBattle() {
     const rows = v.objectives.map((o) => {
       let progress = '';
       if (o.status === 'pending' && o.kind === 'hold') progress = ` <span class="muted">· held ${heldCount(o, view!.units)}/${o.count}</span>`;
+      if (o.status === 'pending' && o.kind === 'capture') progress = ` <span class="muted">· held ${capturedCount(o, view!.map)}/${o.count}</span>`;
       if (o.status === 'pending' && o.kind === 'destroyAll') {
         const seen = view!.units.filter((u) => u.side !== view!.side).length;
         progress = seen ? ` <span class="muted">· ${seen} in sight</span>` : '';
       }
-      return `<div class="obj-row obj-${o.status}"><span class="mark">${OBJ_MARK[o.status]}</span><span>${describeObjective(o, v.turnLimit)}${progress}</span></div>`;
+      return `<div class="obj-row obj-${o.status}"><span class="mark">${OBJ_MARK[o.status]}</span><span>${escapeHtml(describeObjective(o, v.turnLimit, view!.map))}${progress}</span></div>`;
     });
     const left = v.turnLimit !== undefined && view.status === 'orders'
       ? `<div class="muted obj-turns">Turn ${view.turn} of ${v.turnLimit}${view.turn === v.turnLimit ? ': last turn' : ''}</div>` : '';
     $('objectives').innerHTML = rows.join('') + left;
   }
 
+  // ---------- Key point panel: picture, name, effects and what to do with it ----------
+  const captureText = (e: Extract<TurnEvent, { type: 'capture' }>) =>
+    e.side === view!.side ? (e.from ? 'retaken from the enemy' : 'captured') : (e.from === view!.side ? 'lost to the enemy' : 'taken by the enemy');
+
+  const kpPanel = document.createElement('div');
+  kpPanel.id = 'kp-panel';
+  kpPanel.hidden = true;
+  $('map-wrap').appendChild(kpPanel);
+
+  function renderKeyPointPanel() {
+    const kp = openKeyPoint ? view?.map.keyPoints?.find((k) => k.id === openKeyPoint) : undefined;
+    kpPanel.hidden = !kp;
+    if (!kp || !view) return;
+    const type = KEY_POINT_TYPES[kp.kind];
+    const k = hexKey(kp.hex);
+    const control = (replay ? replay.kpControl.get(kp.id) : kp.control) ?? null;
+    const ours = control === view.side;
+    const here = unitsAt(k);
+    const hasEffects = Object.keys(type.effects).length > 0;
+    const enemySide = view.side === 'players' ? 'monsters' : 'players';
+    const how: string[] = [];
+    if (ours) how.push(`Yours. It stays yours until the ${enemySide} end a turn alone in this hex.`);
+    else how.push(`Capture it: end a turn with your battalions alone in this hex${control ? ' (no enemy left there)' : ''}.`);
+    if (hasEffects) how.push(view.side === 'players' ? 'Battalions standing here get the effects while you hold it.' : 'Monsters can take it to deny it, but get no bonus from it.');
+    const sel = selected();
+    let sendBtn = '';
+    if (sel && mine(sel) && canIssue() && !replay) {
+      if (hexKey(sel.pos) === k) how.push(`${label(sel.id)} is already here.`);
+      else if (reachFor(sel).cost.has(k)) sendBtn = `<button class="primary" data-kp-act="send">Send ${label(sel.id)} here</button>`;
+      else how.push(`${label(sel.id)} can't reach it this turn.`);
+    } else if (canIssue() && !replay) how.push('Select one of your battalions to send it here.');
+    const objNotes = objectiveNote(k);
+    kpPanel.innerHTML = `<div class="kp-pic">${keyPointPicture(kp)}<button class="kp-close" data-kp-act="close" title="Close">✕</button></div>
+      <div class="kp-body">
+        <h2>${escapeHtml(kp.name)}</h2>
+        <div class="muted">${type.name}</div>
+        <span class="kp-control kp-${control ?? 'neutral'}">${ours ? 'Yours' : CONTROL_TEXT[control ?? 'none']}</span>
+        <p class="kp-desc">${escapeHtml(kp.description ?? type.blurb)}</p>
+        ${objNotes ? `<h3>Objective</h3>${objNotes}` : ''}
+        <h3>Effects</h3><ul>${keyPointEffectsHtml(kp.kind)}</ul>
+        ${hasEffects ? '<div class="muted" style="font-size:12px;margin-top:3px">For player battalions in this hex, while the players hold it.</div>' : ''}
+        <h3>How to use it</h3><ul>${how.map((h) => `<li>${h}</li>`).join('')}</ul>
+        ${here.length ? '<h3>In this hex</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}
+        <div class="kp-actions">${sendBtn}<button data-kp-act="hex">Hex details</button></div>
+      </div>`;
+  }
+  kpPanel.addEventListener('click', (e) => {
+    const t = e.target as Element;
+    const row = t.closest<HTMLElement>('.unit-row');
+    if (row) { selectUnit(row.dataset.id!); return render(); }
+    const act = t.closest<HTMLElement>('[data-kp-act]')?.dataset.kpAct;
+    const kp = view?.map.keyPoints?.find((k) => k.id === openKeyPoint);
+    if (!act || !kp) return;
+    if (act === 'close') openKeyPoint = null;
+    if (act === 'hex') { selectHex(hexKey(kp.hex)); openKeyPoint = null; }
+    if (act === 'send') {
+      const sel = selected();
+      const path = sel ? pathTo(reachFor(sel), kp.hex) : null;
+      if (sel && path) return issue(sel, { kind: 'move', path });
+    }
+    render();
+  });
+
   // ---------- Map input ----------
   // Left click: give the selected unit an order if this hex allows one; otherwise select what is there
   // (cycling through a stack), or drop the selection on an empty hex. Right button drags the map.
   svg.addEventListener('click', (e) => {
+    const kpId = (e.target as Element).getAttribute('data-kp');
+    if (kpId && view && !vp.moved) { openKeyPoint = openKeyPoint === kpId ? null : kpId; return render(); }
     const k = (e.target as Element).getAttribute('data-hex');
     if (!view || !k || vp.moved || replay) return;
     const here = unitsAt(k);
@@ -382,8 +457,10 @@ export function startBattle() {
   function openMenu(k: string, x: number, y: number) {
     if (!view) return;
     const here = unitsAt(k);
+    const kp = keyPointIn(k);
     const items = [
       `<button data-hex="${k}"><span class="mi-kind">Hex</span>${hexName(k)}</button>`,
+      ...(kp ? [`<button data-kp="${escapeHtml(kp.id)}"><span class="mi-kind">Key</span>${escapeHtml(kp.name)}</button>`] : []),
       ...here.map((u) => `<button data-unit="${u.id}" class="${u.side === view!.side ? 'own' : 'enemy'}"><span class="mi-kind">${u.side === view!.side ? 'Own' : 'Enemy'}</span>${label(u.id)} <span class="muted">${u.hp}/${unitType(u).hp}</span></button>`),
     ];
     menu.innerHTML = items.join('');
@@ -453,6 +530,7 @@ export function startBattle() {
     const b = (e.target as Element).closest('button');
     if (!b) return;
     if (b.dataset.unit) selectUnit(b.dataset.unit);
+    else if (b.dataset.kp) openKeyPoint = b.dataset.kp;
     else if (b.dataset.hex) selectHex(b.dataset.hex);
     closeMenu();
     render();
@@ -470,7 +548,7 @@ export function startBattle() {
   svg.addEventListener('mouseleave', () => { hoverKey = null; renderMap(); renderUnitPanel(); });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeMenu(); selectUnit(null); render(); }
+    if (e.key === 'Escape') { closeMenu(); openKeyPoint = null; selectUnit(null); render(); }
     const sel = selected();
     if (sel && mine(sel) && canIssue()) {
       if (e.key === 'Backspace' || e.key === 'Delete') issue(sel, null);
@@ -491,6 +569,8 @@ export function startBattle() {
       case 'advance': return e.unitId === id ? 'advanced into the captured hex' : null;
       case 'retreat': return e.unitId === id ? '<span class="bad">retreated after losses</span>' : null;
       case 'attackFailed': return e.attackerId === id ? `<span class="muted">attack on ${label(e.targetId)} failed: ${FAIL_TEXT[e.reason]}</span>` : null;
+      case 'heal': return e.unitId === id ? `<span class="good">recovered ${e.amount} HP in ${escapeHtml(keyPointName(e.keyPointId))}</span>` : null;
+      case 'capture': return null;
       case 'attack':
         if (e.attackerId === id)
           return `<span class="good">${e.returnFire ? 'return fire at' : e.assault ? 'assaulted' : 'attacked'} ${label(e.targetId)}: dealt <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} hits${e.rerolled ? `, ${e.rerolled} rerolled` : ''}, ${e.saved} saved)</span>`;
@@ -521,8 +601,10 @@ export function startBattle() {
   }
 
   function objectiveNote(k: string) {
-    const here = view!.victory.objectives.filter((o) => (o.kind === 'hold' || o.kind === 'protect') && o.hexes.some((h) => hexKey(h) === k));
-    return here.map((o) => `<div class="obj-note obj-${o.kind}">⚑ ${describeObjective(o, view!.victory.turnLimit)}</div>`).join('');
+    const kp = keyPointIn(k);
+    const here = view!.victory.objectives.filter((o) =>
+      ((o.kind === 'hold' || o.kind === 'protect') && o.hexes.some((h) => hexKey(h) === k)) || (o.kind === 'capture' && !!kp && o.keyPoints.includes(kp.id)));
+    return here.map((o) => `<div class="obj-note obj-${o.kind === 'capture' ? 'hold' : o.kind}">⚑ ${escapeHtml(describeObjective(o, view!.victory.turnLimit, view!.map))}</div>`).join('');
   }
 
   function riverNote(k: string) {
@@ -564,6 +646,7 @@ export function startBattle() {
         <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
       </div>
       ${riverNote(k)}
+      ${keyPointIn(k) ? `<div class="kp-note" data-act="open-kp">◆ Key point: <b>${escapeHtml(keyPointIn(k)!.name)}</b> (${KEY_POINT_TYPES[keyPointIn(k)!.kind].name}) · open</div>` : ''}
       ${objectiveNote(k)}
       ${terrainNotes(terrain, overlays)}
       <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
@@ -571,6 +654,7 @@ export function startBattle() {
         ${overlays.includes('road') ? `<tr><td>along a road</td><td>${ROAD_MOVE_COST}</td><td>${ROAD_MOVE_COST}</td><td>${ROAD_MOVE_COST}</td></tr>` : ''}</table>
       ${here.length ? '<h3 style="margin-top:10px">Units</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
     el.querySelectorAll<HTMLElement>('.unit-row').forEach((row) => row.addEventListener('click', () => { selectUnit(row.dataset.id!); render(); }));
+    el.querySelector('[data-act=open-kp]')?.addEventListener('click', () => { openKeyPoint = keyPointIn(k)?.id ?? null; render(); });
   }
 
   const ABILITY_NAME: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault" };
@@ -587,7 +671,7 @@ export function startBattle() {
         <div class="stat"><b>${t.armor || '—'}</b><span>armor</span></div>
         <div class="stat"><b>${t.defence}</b><span>defence</span></div>
         <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
-        <div class="stat"><b>${t.vision}</b><span>vision</span></div>
+        <div class="stat"><b>${visionOf(view!.map, u)}</b><span>vision${visionOf(view!.map, u) > t.vision ? ' (key point)' : ''}</span></div>
         <div class="stat"><b>${hexName(hexKey(u.pos))} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view!.map, u.pos)}</b><span>terrain · units in hex</span></div>
       </div>
       <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
@@ -709,6 +793,8 @@ export function startBattle() {
           case 'retreat': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: retreated after losses</div>`;
           case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}</div>`;
           case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: destroyed</b></div>`;
+          case 'heal': return `<div class="good">${label(e.unitId)}: recovered ${e.amount} HP in ${escapeHtml(keyPointName(e.keyPointId))}</div>`;
+          case 'capture': return `<div class="${e.side === view!.side ? 'good' : 'bad'}"><b>${escapeHtml(keyPointName(e.keyPointId))}</b> ${captureText(e)}</div>`;
         }
       })
       .join('');
@@ -777,7 +863,7 @@ export function startBattle() {
     const taken = slots.filter((s) => s.player).length;
     const limitText = forceLimit === null ? 'You may take as many forces as you like.' : `You may hold up to ${forceLimit} force${forceLimit === 1 ? '' : 's'} (${myForces.length}/${forceLimit}).`;
     const freeToTake = slots.filter((s) => !s.player && canTake(s.id));
-    const goals = view.victory.objectives.map((o) => `<li>${describeObjective(o, view!.victory.turnLimit)}</li>`).join('');
+    const goals = view.victory.objectives.map((o) => `<li>${escapeHtml(describeObjective(o, view!.victory.turnLimit, view!.map))}</li>`).join('');
     const inspected = lobbyUnit ? unitById(lobbyUnit) : undefined;
     const card = (s: SlotStatus) => {
       const me = myForces.includes(s.id);
@@ -893,6 +979,8 @@ export function startBattle() {
     entering: Map<string, { to: Hex; t: number }>;
     /** Extra SVG drawn on top of units for the current frame (lines, damage numbers). */
     fx: string;
+    /** Who holds each key point at this moment of the replay (they change hands at the end of the turn). */
+    kpControl: Map<string, KeyPoint['control']>;
     raf: number;
   }
   interface Step { dur: number; caption: string; frame?: (t: number) => void; end?: () => void }
@@ -970,7 +1058,10 @@ export function startBattle() {
   function startReplay(rec: TurnRecord) {
     stopReplay();
     const units = new Map(rec.start.map((u) => [u.id, structuredClone(u)]));
-    const r: Replay = { units, at: new Map(), opacity: new Map(), visible: replayVision(units), entering: new Map(), fx: '', raf: 0 };
+    const kpControl = new Map((view!.map.keyPoints ?? []).map((k) => [k.id, k.control]));
+    // Roll the key points back to how they stood before this turn's captures.
+    for (const e of [...rec.events].reverse()) if (e.type === 'capture') kpControl.set(e.keyPointId, e.from);
+    const r: Replay = { units, at: new Map(), opacity: new Map(), visible: replayVision(units), entering: new Map(), fx: '', raf: 0, kpControl };
     const seeAgain = () => { r.visible = replayVision(r.units); };
     /** Slide a unit between two hexes; on arrival it stands in the new hex and our vision is recomputed. */
     const slide = (id: string, from: Hex, to: Hex) => ({
@@ -1050,6 +1141,22 @@ export function startBattle() {
             frame: (t) => { const p = shown(e.attackerId) ? posOf(e.attackerId) : null; r.fx = p ? floater(p, 'no target', 'fl-stop', t) : ''; },
           });
           break;
+        case 'capture': {
+          const kp = view!.map.keyPoints?.find((k) => k.id === e.keyPointId);
+          steps.push({
+            dur: 900, caption: `${keyPointName(e.keyPointId)} ${captureText(e)}`,
+            frame: (t) => { if (t >= 0.3) r.kpControl.set(e.keyPointId, e.side); r.fx = kp ? floater(hexCenter(kp.hex), e.side === view!.side ? 'captured' : 'lost', e.side === view!.side ? 'fl-dealt' : 'fl-dmg', t) : ''; },
+            end: () => { r.kpControl.set(e.keyPointId, e.side); r.fx = ''; },
+          });
+          break;
+        }
+        case 'heal':
+          steps.push({
+            dur: 700, caption: `${label(e.unitId)}: recovers ${e.amount} HP in ${keyPointName(e.keyPointId)}`,
+            frame: (t) => { const p = shown(e.unitId) ? posOf(e.unitId) : null; r.fx = p ? floater(p, `+${e.amount} HP`, 'fl-dealt', t) : ''; },
+            end: () => { const u = r.units.get(e.unitId); if (u) u.hp += e.amount; r.fx = ''; },
+          });
+          break;
         case 'destroyed':
           steps.push({
             dur: 900, caption: `${label(e.unitId)}: destroyed`,
@@ -1087,6 +1194,11 @@ export function startBattle() {
     r.raf = requestAnimationFrame(tick);
   }
 
+  /** The map's key points with the control they have at this moment of the replay. */
+  function replayKeyPoints(r: Replay): Pick<GameMap, 'keyPoints'> {
+    return { keyPoints: view!.map.keyPoints?.map((k) => ({ ...k, control: r.kpControl.has(k.id) ? r.kpControl.get(k.id)! : k.control })) };
+  }
+
   function stopReplay() {
     if (!replay) return;
     cancelAnimationFrame(replay.raf);
@@ -1101,6 +1213,7 @@ export function startBattle() {
   function render() {
     renderTopbar();
     renderMap();
+    renderKeyPointPanel();
     renderUnitPanel();
     renderObjectives();
     renderUnitList();

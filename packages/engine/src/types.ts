@@ -1,5 +1,6 @@
 import type { Hex } from './hex.ts';
 import type { Overlay, Side, Terrain } from './data.ts';
+import type { KeyPointKind } from './keyPoints.ts';
 
 export type Order =
   /** path excludes the start hex. stopOnContact: halt as soon as a new enemy comes into this unit's sight. */
@@ -39,6 +40,22 @@ export interface GameMap {
   bridges: string[];
   /** Overlays (roads, fortifications, villages) by hexKey; hexes without any are left out. */
   overlays: Record<string, Overlay[]>;
+  /** Key points (special buildings, mission sites), at most one per hex. See keyPoints.ts. */
+  keyPoints?: KeyPoint[];
+}
+
+/** A key point during a battle (axial hex). Its control changes as sides capture it. */
+export interface KeyPoint {
+  id: string;
+  kind: KeyPointKind;
+  name: string;
+  hex: Hex;
+  /** Shown in the key point panel instead of the kind's default text. */
+  description?: string;
+  /** Picture for the panel: a data:image URL (PNG, JPEG, WebP or GIF). Without it the kind's drawing is shown. */
+  image?: string;
+  /** Who holds it now (null = nobody yet). */
+  control: Side | null;
 }
 
 export interface PlayerSlot {
@@ -54,6 +71,8 @@ export type BattleObjective = { name?: string; status: ObjectiveStatus } & (
   | { kind: 'hold'; hexes: Hex[]; count: number; atEnd: boolean }
   | { kind: 'protect'; hexes: Hex[] }
   | { kind: 'survive'; minUnits?: number; minHpPercent?: number }
+  /** The players control key points (all of them, or `count`) by their ids. */
+  | { kind: 'capture'; keyPoints: string[]; count: number; atEnd: boolean }
 );
 
 export interface BattleVictory {
@@ -88,7 +107,11 @@ export type TurnEvent =
   | { type: 'advance'; unitId: string; from: Hex; to: Hex }
   | { type: 'retreat'; unitId: string; from: Hex; to: Hex }
   | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'noLineOfSight' | 'targetGone' }
-  | { type: 'destroyed'; unitId: string };
+  | { type: 'destroyed'; unitId: string }
+  /** A key point changed hands at the end of the turn. */
+  | { type: 'capture'; keyPointId: string; side: Side; from: Side | null }
+  /** A unit got HP back in a key point that heals (field hospital). */
+  | { type: 'heal'; unitId: string; amount: number; keyPointId: string };
 
 /** What one player is allowed to see. */
 export interface GameView {

@@ -5,8 +5,9 @@ import { forceTemplate } from './forceTemplates.ts';
 import { hexKey, neighbors } from './hex.ts';
 import {
   SCENARIO_FORMAT, SCENARIO_VERSION, TERRAIN_CHAR, TERRAIN_CHARS, cellToHex, edgeRefToKey, hexToCell,
-  type Cell, type EdgeRef, type Objective, type ScenarioFile, type ScenarioUnit,
+  type Cell, type EdgeRef, type Objective, type ScenarioFile, type ScenarioKeyPoint, type ScenarioUnit,
 } from './scenarioFile.ts';
+import { KEY_POINT_TYPES, type KeyPointKind } from './keyPoints.ts';
 
 /** Where a unit lives in the file: a player force (by id) or the monsters list. */
 export type UnitOwner = { force: string } | 'monsters';
@@ -35,7 +36,10 @@ export const paintTerrain = (s: ScenarioFile, c: Cell, t: Terrain): boolean => {
   const line = s.map.terrain[row];
   s.map.terrain[row] = line.slice(0, col) + TERRAIN_CHAR[t] + line.slice(col + 1);
   // Nothing stands on water: roads, fortifications and villages there go away.
-  if (t === 'water') for (const o of OVERLAYS) setOverlay(s, c, o, false);
+  if (t === 'water') {
+    for (const o of OVERLAYS) setOverlay(s, c, o, false);
+    removeKeyPoint(s, c);
+  }
   return true;
 };
 
@@ -58,6 +62,62 @@ export const setOverlay = (s: ScenarioFile, c: Cell, o: Overlay, on: boolean): s
     if (!Object.keys(s.map.overlays!).length) delete s.map.overlays;
   }
   return null;
+};
+
+// ---------- Key points ----------
+
+export const keyPointIndexAt = (s: ScenarioFile, c: Cell) => s.map.keyPoints?.findIndex((k) => sameCell(k.at, c)) ?? -1;
+export const keyPointAtCell = (s: ScenarioFile, c: Cell): ScenarioKeyPoint | undefined => s.map.keyPoints?.[keyPointIndexAt(s, c)];
+
+/** Add a key point of this kind on a hex (one per hex, not on water). Returns an error text, or null. */
+export const placeKeyPoint = (s: ScenarioFile, c: Cell, kind: KeyPointKind): string | null => {
+  if (!cellOnMap(s, c)) return 'Off the map';
+  if (terrainOf(s, c) === 'water') return 'No key point on water';
+  if (keyPointAtCell(s, c)) return 'This hex already has a key point';
+  const ids = new Set(s.map.keyPoints?.map((k) => k.id));
+  let n = 1;
+  while (ids.has(`kp${n}`)) n++;
+  (s.map.keyPoints ??= []).push({ id: `kp${n}`, kind, name: KEY_POINT_TYPES[kind].name, at: [c[0], c[1]] });
+  return null;
+};
+
+/** Remove the key point on a hex, and take it out of capture objectives. Returns true if there was one. */
+export const removeKeyPoint = (s: ScenarioFile, c: Cell): boolean => {
+  const i = keyPointIndexAt(s, c);
+  if (i < 0) return false;
+  const [kp] = s.map.keyPoints!.splice(i, 1);
+  if (!s.map.keyPoints!.length) delete s.map.keyPoints;
+  dropKeyPointRefs(s, new Set([kp.id]));
+  return true;
+};
+
+/** Move a key point to another hex. Returns an error text, or null. */
+export const moveKeyPoint = (s: ScenarioFile, from: Cell, to: Cell): string | null => {
+  const kp = keyPointAtCell(s, from);
+  if (!kp || sameCell(from, to)) return null;
+  if (!cellOnMap(s, to)) return 'Off the map';
+  if (terrainOf(s, to) === 'water') return 'No key point on water';
+  if (keyPointAtCell(s, to)) return 'That hex already has a key point';
+  kp.at = [to[0], to[1]];
+  return null;
+};
+
+const dropKeyPointRefs = (s: ScenarioFile, gone: Set<string>) => {
+  for (const o of s.victory?.objectives ?? []) {
+    if (o.kind !== 'capture') continue;
+    o.keyPoints = o.keyPoints.filter((id) => !gone.has(id));
+    if (o.count !== undefined && o.count >= o.keyPoints.length) delete o.count;
+  }
+};
+
+/** Add a key point to a capture objective, or take it out. */
+export const toggleCaptureKeyPoint = (s: ScenarioFile, index: number, id: string): boolean => {
+  const o = s.victory?.objectives[index];
+  if (!o || o.kind !== 'capture' || !s.map.keyPoints?.some((k) => k.id === id)) return false;
+  if (o.keyPoints.includes(id)) o.keyPoints = o.keyPoints.filter((x) => x !== id);
+  else o.keyPoints.push(id);
+  if (o.count !== undefined && o.count >= o.keyPoints.length) delete o.count;
+  return true;
 };
 
 /** The hex and its six neighbours (brush size 3), clipped to the map. */
@@ -267,6 +327,7 @@ export const objectiveTemplates: Record<Objective['kind'], Objective> = {
   hold: { kind: 'hold', name: 'Objective', hexes: [] },
   protect: { kind: 'protect', name: 'Objective', hexes: [] },
   survive: { kind: 'survive', minUnits: 1 },
+  capture: { kind: 'capture', keyPoints: [] },
 };
 
 export const addObjective = (s: ScenarioFile, kind: Objective['kind']): number => {
@@ -293,7 +354,7 @@ export const toggleObjectiveHex = (s: ScenarioFile, index: number, c: Cell): boo
 
 /**
  * Resize the map; hexes are added or cut on the east and south sides. New hexes get `fill`.
- * Units, rivers, bridges and objective hexes that fall off the map are removed.
+ * Units, rivers, bridges, objective hexes and key points that fall off the map are removed.
  * Returns how many units were removed.
  */
 export const resizeMap = (s: ScenarioFile, width: number, height: number, fill: Terrain = 'plain'): number => {
@@ -325,6 +386,12 @@ export const resizeMap = (s: ScenarioFile, width: number, height: number, fill: 
   s.monsters = s.monsters.filter((u) => inside(u.at));
   removed += before - s.monsters.length;
   for (const o of s.victory?.objectives ?? []) if (o.kind === 'hold' || o.kind === 'protect') o.hexes = o.hexes.filter(inside);
+  if (s.map.keyPoints) {
+    const gone = new Set(s.map.keyPoints.filter((k) => !inside(k.at)).map((k) => k.id));
+    s.map.keyPoints = s.map.keyPoints.filter((k) => !gone.has(k.id));
+    if (!s.map.keyPoints.length) delete s.map.keyPoints;
+    dropKeyPointRefs(s, gone);
+  }
   return removed;
 };
 

@@ -5,14 +5,16 @@ import {
   edgeKeyToRef, fillTerrain, hasRiver, hexKey, hexToCell, moveUnit, newScenario, paintTerrain, parseHexKey, placeTemplate, placeUnit, removeForce,
   removeUnit, resizeMap, scenarioMapToGameMap, setRiver, terrainOf, toBattleVictory, toggleBridge, toggleObjectiveHex, unitAt,
   unitsIn, validateScenario, describeObjective, hasOverlayAt, overlaysOf, setOverlay,
+  KEY_POINT_KINDS, KEY_POINT_TYPES, KEY_POINT_IMAGE_MAX, keyPointAtCell, moveKeyPoint, placeKeyPoint, removeKeyPoint, toggleCaptureKeyPoint, type KeyPointKind,
   type Cell, type EdgeRef, type Objective, type ScenarioFile, type TemplateLayout, type Overlay, type Terrain, type Unit, type UnitOwner, type UnitRef,
 } from '@wargame/engine';
 import { edgeAtPixel, edgeSegment, hexCorners, mapPixelSize, pixelToHex, symbolSvg } from '../map/hexdraw.ts';
 import { counterSvg, forceTint, hitAreasSvg, objectivesSvg, overlaysSvg, riversSvg, stackSvg, terrainSvg } from '../map/render.ts';
 import { MapViewport } from '../map/viewport.ts';
+import { keyPointEffectsHtml, keyPointGlyph, keyPointPicture, keyPointsSvg } from '../map/keyPoints.ts';
 import './editor.css';
 
-type Tool = 'terrain' | 'fill' | 'overlay' | 'river' | 'bridge' | 'unit' | 'template' | 'erase' | 'objective' | 'select' | 'pan';
+type Tool = 'terrain' | 'fill' | 'overlay' | 'river' | 'bridge' | 'keypoint' | 'unit' | 'template' | 'erase' | 'objective' | 'select' | 'pan';
 
 const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = [
   { id: 'terrain', name: 'Terrain', hint: 'Paint hexes: click or drag.' },
@@ -20,6 +22,7 @@ const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = 
   { id: 'overlay', name: 'Overlays', hint: 'Roads, fortifications and villages lie on top of the terrain. Click or drag to add the chosen one; start on a hex that has it to remove instead.' },
   { id: 'river', name: 'River', hint: 'Click near a hex side to add or remove a river; drag along the sides to draw one.' },
   { id: 'bridge', name: 'Bridge', hint: 'Click a river to add or remove a bridge.' },
+  { id: 'keypoint', name: 'Key points', hint: 'Special buildings and mission sites. Click an empty hex to add the chosen kind; click a key point to edit it, drag it to move it.' },
   { id: 'unit', name: 'Units', hint: 'Click a hex to place the chosen unit.' },
   { id: 'template', name: 'Templates', hint: 'Click a hex to place a whole ready-made force around it.' },
   { id: 'erase', name: 'Erase', hint: 'Click or drag over units to delete them.' },
@@ -88,6 +91,9 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
   let templateLayout: TemplateLayout = 'stack';
   let activeObjective = (doc.victory?.objectives ?? []).findIndex((o) => o.kind === 'hold' || o.kind === 'protect');
   let selectedCell: Cell | null = null;
+  let kpKind: KeyPointKind = 'command';
+  /** Key point being edited (its hex). */
+  let selectedKp: Cell | null = null;
   let selectedUnit: UnitRef | null = null;
   let hoverEdge: string | null = null;
   const undo: string[] = [];
@@ -186,7 +192,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
   };
 
   // ---------- Strokes: one press-drag-release is one undo step ----------
-  let stroke: { before: string; last: string; mode: boolean; grab: UnitRef | null; cell: Cell | null } | null = null;
+  let stroke: { before: string; last: string; mode: boolean; grab: UnitRef | null; cell: Cell | null; grabKp?: Cell } | null = null;
   let lastStrokeEnd = 0;
   const topUnit = (c: Cell) => unitsIn(doc, c).pop() ?? null;
 
@@ -238,6 +244,17 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
           }
         }
         break;
+      case 'keypoint':
+        if (phase === 'start') {
+          if (keyPointAtCell(doc, c)) stroke.grabKp = c;
+          else {
+            const err = placeKeyPoint(doc, c, kpKind);
+            if (err) toast(err);
+          }
+          if (keyPointAtCell(doc, c)) selectedKp = c;
+          if (isMobile) showTab('tools');
+        }
+        break;
       case 'erase': {
         const u = topUnit(c);
         if (u) removeUnit(doc, u);
@@ -272,6 +289,11 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     const s = stroke;
     stroke = null;
     lastStrokeEnd = Date.now();
+    if (tool === 'keypoint' && s.grabKp && s.cell && s.cell.join() !== s.grabKp.join()) {
+      const err = moveKeyPoint(doc, s.grabKp, s.cell);
+      if (err) toast(err);
+      else selectedKp = s.cell;
+    }
     if (tool === 'select' && s.grab && s.cell && unitAt(doc, s.grab)) {
       const u = unitAt(doc, s.grab)!;
       if (u.at.join() !== s.cell.join()) {
@@ -339,6 +361,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       const o = victory.objectives[activeObjective];
       if (o && (o.kind === 'hold' || o.kind === 'protect')) for (const hx of o.hexes) html += `<polygon class="ed-active-obj" points="${hexCorners(hx)}"/>`;
     }
+    html += keyPointsSvg(map, 'ring');
     if (selectedCell) html += `<polygon class="hex-selected" points="${hexCorners(cellToHex(selectedCell))}"/>`;
     const units = docUnits();
     const stacks = new Map<string, Unit[]>();
@@ -348,6 +371,8 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       html += stackSvg(here, selId, (u, offset) => counterSvg(u, { tint: u.side === 'players' ? forceTint(slots(), u.owner) : undefined, selected: u.id === selId, offset }));
     }
     html += hitAreasSvg(map);
+    const selKp = tool === 'keypoint' && selectedKp ? keyPointAtCell(doc, selectedKp)?.id ?? null : null;
+    html += keyPointsSvg(map, 'badge', { selected: selKp });
     html += '<g id="ed-hover"></g>';
     svg.innerHTML = html;
     renderHover();
@@ -383,6 +408,11 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
         o.innerHTML = `<h3>Overlay</h3><div class="ed-grid">${OVERLAYS.map((x) => `<button data-overlay="${x}" class="sw o-${x} ${x === overlay ? 'active' : ''}">${OVERLAY_NAME[x]}</button>`).join('')}</div>
           <div class="muted ed-hint">Road: half MP along the road, whatever the terrain. Fortification: +20 cover. Village: +10 cover, blocks line of sight.</div>`;
         break;
+      case 'keypoint': {
+        o.innerHTML = `<h3>Add</h3><div class="ed-kp-kinds">${KEY_POINT_KINDS.map((k) => `<button data-kp-kind-pick="${k}" class="${k === kpKind ? 'active' : ''}" title="${esc(KEY_POINT_TYPES[k].blurb)}"><svg viewBox="-11 -11 22 22" width="22" height="22" class="kp-badge kp-neutral"><circle class="kp-disc" r="10"/>${keyPointGlyph(k)}</svg><span>${KEY_POINT_TYPES[k].name}</span></button>`).join('')}</div>
+          ${keyPointForm()}`;
+        break;
+      }
       case 'unit': {
         const side = placeOwner === 'monsters' ? 'monsters' : 'players';
         const types = Object.values(UNIT_TYPES).filter((t) => t.side === side);
@@ -421,6 +451,40 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     }
   }
 
+  /** Edit form for the selected key point. */
+  function keyPointForm() {
+    const kp = selectedKp ? keyPointAtCell(doc, selectedKp) : undefined;
+    if (!kp) return `<div class="muted ed-hint">Effects of the chosen kind:</div><ul class="ed-kp-eff">${keyPointEffectsHtml(kpKind)}</ul>`;
+    return `<h3 style="margin-top:12px">Key point at ${kp.at.join(', ')}</h3>
+      <div class="ed-kp-pic">${keyPointPicture(kp)}</div>
+      <div class="ed-row"><button data-kp-upload>${kp.image ? 'Change picture…' : 'Upload picture…'}</button>${kp.image ? '<button data-kp-noimage>Remove picture</button>' : ''}</div>
+      <input type="file" id="ed-kp-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+      <label class="ed-field">Name <input data-kp-name maxlength="60" value="${esc(kp.name)}"></label>
+      <label class="ed-field">Kind <select data-kp-kind>${KEY_POINT_KINDS.map((k) => `<option value="${k}" ${k === kp.kind ? 'selected' : ''}>${KEY_POINT_TYPES[k].name}</option>`).join('')}</select></label>
+      <ul class="ed-kp-eff">${keyPointEffectsHtml(kp.kind)}</ul>
+      <label class="ed-field">Held at the start by <select data-kp-control>${[['', 'Nobody'], ['players', 'Players'], ['monsters', 'Monsters']].map(([v, n]) => `<option value="${v}" ${(kp.control ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label class="ed-field">Description <textarea data-kp-desc rows="3" maxlength="1000" placeholder="${esc(KEY_POINT_TYPES[kp.kind].blurb)}">${esc(kp.description ?? '')}</textarea></label>
+      <div class="muted ed-hint">Id for objectives: ${esc(kp.id)}</div>
+      <button data-kp-del>Delete key point</button>`;
+  }
+
+  /** Shrink a picture to at most 480x240 and keep it in the file as a data URL. */
+  const loadPicture = async (file: File) => {
+    const kp = selectedKp ? keyPointAtCell(doc, selectedKp) : undefined;
+    if (!kp) return;
+    let bitmap: ImageBitmap;
+    try { bitmap = await createImageBitmap(file); } catch { return toast(`${file.name}: not a picture`); }
+    const k = Math.min(1, 480 / bitmap.width, 240 / bitmap.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * k));
+    canvas.height = Math.max(1, Math.round(bitmap.height * k));
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    let url = canvas.toDataURL('image/jpeg', 0.85);
+    for (let q = 0.7; url.length > KEY_POINT_IMAGE_MAX && q > 0.2; q -= 0.15) url = canvas.toDataURL('image/jpeg', q);
+    if (url.length > KEY_POINT_IMAGE_MAX) return toast('The picture is too big even after shrinking');
+    change(() => { kp.image = url; });
+  };
+
   function hexPanel(c: Cell) {
     const t = terrainOf(doc, c);
     const here = unitsIn(doc, c);
@@ -433,7 +497,9 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
         <div class="ed-row">${owners}<label>HP <input type="number" min="1" max="${ut?.hp ?? 1}" value="${x.unit.hp ?? ut?.hp ?? 1}" data-unit-hp="${k}"></label><button data-unit-del="${k}">Delete</button></div></div>`;
     };
     const ov = overlaysOf(doc, c).map((x) => OVERLAY_NAME[x].toLowerCase());
+    const kp = keyPointAtCell(doc, c);
     return `<h3>Hex ${c[0]}, ${c[1]}</h3><div>${t[0].toUpperCase() + t.slice(1)}${ov.length ? ` + ${ov.join(', ')}` : ''} · holds ${STACK_LIMIT[t]}</div>
+      ${kp ? `<div class="ed-row"><span>◆ Key point: <b>${esc(kp.name)}</b></span><button data-kp-edit="${c.join(',')}">Edit</button></div>` : ''}
       ${here.length ? here.map(unitRow).join('') : '<div class="muted" style="margin-top:6px">No units.</div>'}`;
   }
 
@@ -454,11 +520,11 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       <label class="ed-field">Turn limit <input type="number" id="ed-limit" min="0" placeholder="none" value="${v?.turnLimit ?? ''}"></label>
       ${objs.length ? '' : '<div class="muted">None: the players win by destroying all monsters.</div>'}
       ${objs.map((o, i) => objectiveRow(o, i)).join('')}
-      <div class="ed-grid" style="margin-top:6px">${(['destroyAll', 'hold', 'protect', 'survive'] as const).map((k) => `<button data-add-objective="${k}">+ ${({ destroyAll: 'Destroy all', hold: 'Hold', protect: 'Protect', survive: 'Survive' })[k]}</button>`).join('')}</div>`;
+      <div class="ed-grid" style="margin-top:6px">${(['destroyAll', 'hold', 'protect', 'survive', 'capture'] as const).map((k) => `<button data-add-objective="${k}">+ ${({ destroyAll: 'Destroy all', hold: 'Hold', protect: 'Protect', survive: 'Survive', capture: 'Capture' })[k]}</button>`).join('')}</div>`;
   }
 
   function objectiveRow(o: Objective, i: number) {
-    const kind = ({ destroyAll: 'Destroy all monsters', hold: 'Hold hexes', protect: 'Keep monsters out', survive: 'Survive' })[o.kind];
+    const kind = ({ destroyAll: 'Destroy all monsters', hold: 'Hold hexes', protect: 'Keep monsters out', survive: 'Survive', capture: 'Capture key points' })[o.kind];
     let extra = '';
     if (o.kind === 'hold') {
       extra = `<label>Hold <input type="number" min="1" max="${Math.max(1, o.hexes.length)}" data-obj-count="${i}" value="${o.count ?? o.hexes.length}"> of ${o.hexes.length} hexes</label>
@@ -466,6 +532,13 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
         <button data-obj-mark="${i}">Mark hexes</button>`;
     } else if (o.kind === 'protect') {
       extra = `<span class="muted">${o.hexes.length} hexes</span><button data-obj-mark="${i}">Mark hexes</button>`;
+    } else if (o.kind === 'capture') {
+      const kps = doc.map.keyPoints ?? [];
+      extra = kps.length
+        ? kps.map((k) => `<label><input type="checkbox" data-cap-kp="${i}|${esc(k.id)}" ${o.keyPoints.includes(k.id) ? 'checked' : ''}> ${esc(k.name)}</label>`).join('') +
+          `<label>Capture <input type="number" min="1" max="${Math.max(1, o.keyPoints.length)}" data-obj-count="${i}" value="${o.count ?? o.keyPoints.length}"> of ${o.keyPoints.length}</label>
+          <label><input type="checkbox" data-obj-atend="${i}" ${o.atEnd ? 'checked' : ''}> hold at the end</label>`
+        : '<span class="muted">No key points on the map yet: add some with the Key points tool.</span>';
     } else if (o.kind === 'survive') {
       extra = `<label>At least <input type="number" min="1" data-obj-min="${i}" value="${o.minUnits ?? 1}"> battalions</label>`;
     }
@@ -500,8 +573,9 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     $('hint').textContent = isMobile ? '' : 'Left button: use the tool. Right click: look at a hex. Right drag: pan, wheel: zoom';
     renderMap();
     renderTools();
-    // Don't rebuild a form while the user types in it.
-    if (!$('ed-map').contains(document.activeElement)) renderMapTab();
+    // Don't rebuild a form while the user types in it (buttons and checkboxes are fine to rebuild).
+    const typing = document.activeElement?.matches('input:not([type=checkbox]), textarea, select');
+    if (!typing || !$('ed-map').contains(document.activeElement)) renderMapTab();
     renderFileTab();
     applySheet();
   }
@@ -527,6 +601,11 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     if (d.templateTo) { templateTo = d.templateTo; return render(); }
     if (d.templateLayout) { templateLayout = d.templateLayout as TemplateLayout; return render(); }
     if (d.objective) { activeObjective = Number(d.objective); return render(); }
+    if (d.kpKindPick) { kpKind = d.kpKindPick as KeyPointKind; selectedKp = null; return render(); }
+    if (d.kpEdit !== undefined) { selectedKp = d.kpEdit.split(',').map(Number) as Cell; return setTool('keypoint'); }
+    if (d.kpUpload !== undefined) return $<HTMLInputElement>('ed-kp-file').click();
+    if (d.kpNoimage !== undefined) return change(() => { const kp = selectedKp && keyPointAtCell(doc, selectedKp); if (kp) delete kp.image; });
+    if (d.kpDel !== undefined) return change(() => { if (selectedKp) removeKeyPoint(doc, selectedKp); selectedKp = null; });
     if (d.addObjective) {
       change(() => { activeObjective = addObjective(doc, d.addObjective as Objective['kind']); });
       if (d.addObjective === 'hold' || d.addObjective === 'protect') { setTool('objective'); if (isMobile) showTab('tools'); }
@@ -590,11 +669,26 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       if (!doc.victory.objectives.length && !doc.victory.turnLimit) delete doc.victory;
     });
     if (el.id === 'ed-file-input') return void openFile(el);
+    if (el.id === 'ed-kp-file') { const f = el.files?.[0]; el.value = ''; if (f) void loadPicture(f); return; }
+    const kp = selectedKp ? keyPointAtCell(doc, selectedKp) : undefined;
+    if (kp && d.kpName !== undefined) return change(() => { kp.name = el.value.trim() || KEY_POINT_TYPES[kp.kind].name; });
+    if (kp && d.kpDesc !== undefined) return change(() => { if (el.value.trim()) kp.description = el.value.trim(); else delete kp.description; });
+    if (kp && d.kpKind !== undefined) return change(() => {
+      const next = el.value as KeyPointKind;
+      if (kp.name === KEY_POINT_TYPES[kp.kind].name) kp.name = KEY_POINT_TYPES[next].name;
+      kp.kind = next;
+    });
+    if (kp && d.kpControl !== undefined) return change(() => { if (el.value === 'players' || el.value === 'monsters') kp.control = el.value; else delete kp.control; });
+    if (d.capKp) { const [i, id] = d.capKp.split('|'); return change(() => { toggleCaptureKeyPoint(doc, Number(i), id); }); }
     if (d.forceName) return change(() => { const f = doc.forces.find((x) => x.id === d.forceName); if (f) f.name = el.value.trim() || f.id; });
     const obj = (k: string | undefined) => doc.victory!.objectives[Number(k)];
     if (d.objName) return change(() => { const o = obj(d.objName); if (o.kind !== 'destroyAll' || el.value) o.name = el.value.trim() || undefined; if (!o.name) delete o.name; });
-    if (d.objCount) return change(() => { const o = obj(d.objCount); if (o.kind === 'hold') { if (num >= 1 && num < o.hexes.length) o.count = Math.round(num); else delete o.count; } });
-    if (d.objAtend) return change(() => { const o = obj(d.objAtend); if (o.kind === 'hold') { if (el.checked) { o.atEnd = true; doc.victory!.turnLimit ??= 10; } else delete o.atEnd; } });
+    if (d.objCount) return change(() => {
+      const o = obj(d.objCount);
+      const total = o.kind === 'hold' ? o.hexes.length : o.kind === 'capture' ? o.keyPoints.length : 0;
+      if (o.kind === 'hold' || o.kind === 'capture') { if (num >= 1 && num < total) o.count = Math.round(num); else delete o.count; }
+    });
+    if (d.objAtend) return change(() => { const o = obj(d.objAtend); if (o.kind === 'hold' || o.kind === 'capture') { if (el.checked) { o.atEnd = true; doc.victory!.turnLimit ??= 10; } else delete o.atEnd; } });
     if (d.objMin) return change(() => { const o = obj(d.objMin); if (o.kind === 'survive') o.minUnits = Math.max(1, Math.round(num) || 1); });
     if (d.unitHp) {
       const [o, i] = d.unitHp.split('|');

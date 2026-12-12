@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FORCE_TEMPLATES, RIVER_BRIDGEHEAD, createDemoBattle, edgeKey, edgeKeyToRef, edgeRefToKey, gameMapToScenarioMap, offsetToAxial,
+  BUILTIN_SCENARIOS, FORCE_TEMPLATES, RIVER_BRIDGEHEAD, TWO_RIVERS, createDemoBattle, edgeKey, edgeKeyToRef, edgeRefToKey, gameMapToScenarioMap, offsetToAxial,
   scenarioMapToGameMap, scenarioToState, validateScenario, type ScenarioFile,
 } from '../src/index.ts';
 
@@ -29,6 +29,20 @@ const errorsOf = (s: unknown) => {
 };
 
 describe('scenario files', () => {
+  it('the built-in Two Rivers is valid: six template groups defend the town', () => {
+    expect(validateScenario(TWO_RIVERS).ok).toBe(true);
+    expect(TWO_RIVERS.forces).toHaveLength(6);
+    for (const f of TWO_RIVERS.forces) {
+      const t = FORCE_TEMPLATES.find((x) => x.name === f.name.replace(/ \d+$/, ''));
+      expect(t, f.name).toBeDefined();
+      expect(f.units.map((u) => u.type).sort()).toEqual([...t!.units].sort());
+    }
+    expect(TWO_RIVERS.monsters).toHaveLength(24);
+    const s = scenarioToState(TWO_RIVERS, 1);
+    expect(s.map.bridges).toHaveLength(3);
+    expect(BUILTIN_SCENARIOS.twoRivers).toBe(TWO_RIVERS);
+  });
+
   it('the built-in River Bridgehead is valid and keeps its map', () => {
     expect(validateScenario(RIVER_BRIDGEHEAD).ok).toBe(true);
     const s = createDemoBattle(1);

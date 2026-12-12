@@ -1,5 +1,5 @@
 import {
-  allForcesTaken, canCommand, takeForceError, MAX_FORCES_PER_PLAYER, type RoomPhase, normalizeStance, scenarioToState, validateScenario, RIVER_BRIDGEHEAD, type ScenarioFile, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
+  allForcesTaken, canCommand, takeForceError, MAX_FORCES_PER_PLAYER, type RoomPhase, normalizeStance, scenarioToState, validateScenario, DEFAULT_SCENARIO, type ScenarioFile, turnRecordFor, planMonsterOrders, resolveTurn, validateOrder, viewFor,
   type ClientMessage, type GameState, type Order, type Stance, type ServerMessage, type SlotStatus, type TurnRecord,
 } from '@wargame/engine';
 
@@ -38,7 +38,7 @@ export class BattleRoom {
    * scenario: the map this room plays ("New battle" restarts it).
    * forceLimit: max forces per player, null = no limit (default: the shared MAX_FORCES_PER_PLAYER setting).
    */
-  constructor(private scenario: ScenarioFile = RIVER_BRIDGEHEAD, private forceLimit: number | null = MAX_FORCES_PER_PLAYER) {
+  constructor(private scenario: ScenarioFile = DEFAULT_SCENARIO, private forceLimit: number | null = MAX_FORCES_PER_PLAYER) {
     this.state = scenarioToState(scenario);
   }
 

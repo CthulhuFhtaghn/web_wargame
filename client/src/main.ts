@@ -2,7 +2,7 @@ import {
   UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, OVERLAY_COVER, ROAD_MOVE_COST, CITY_VEHICLE_COVER, CITY_INFANTRY_CLOSE_COMBAT_BONUS, validateOrder, weaponsInRange,
   canAttack, hasAbility, visibleHexes, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
-  type BattleObjective,
+  type BattleObjective, BUILTIN_SCENARIOS,
   type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
@@ -797,13 +797,26 @@ export function startBattle() {
     };
     const html = `<div class="lobby-box">
       <div class="lobby-top"><div><h1>${view.name}</h1><div class="muted">Choose your forces. The battle starts when every force is taken: <b>${taken} of ${slots.length}</b>. ${limitText}</div></div>
-        <button id="lobby-map" class="ghost">View map</button></div>
+        <div class="lobby-actions"><select id="lobby-builtin" title="Start the lobby on a built-in map">${builtinOptions(view.name)}</select><button id="lobby-map" class="ghost">View map</button></div></div>
       ${goals ? `<div class="lobby-goals"><span class="muted">Objectives:</span><ul>${goals}</ul></div>` : ''}
       ${freeToTake.length > 1 && (forceLimit === null || forceLimit - myForces.length > 1) ? '<button class="lobby-all" data-take-all>Take all free forces</button>' : ''}
       <div class="lobby-cards">${slots.map(card).join('')}</div>
       <div class="muted lobby-tip">${isMobile ? 'Tap' : 'Click'} a battalion icon to see its properties.</div></div>`;
     if (html !== lastLobbyHtml) { ov.innerHTML = html; lastLobbyHtml = html; }
   }
+  /** Options of the built-in maps menu in the lobby; a loaded file shows as "Custom map". */
+  const builtinOptions = (current: string) => {
+    const known = Object.values(BUILTIN_SCENARIOS).some((sc) => sc.name === current);
+    return (known ? '' : '<option value="" selected disabled>Custom map</option>')
+      + Object.entries(BUILTIN_SCENARIOS).map(([id, sc]) => `<option value="${id}" ${sc.name === current ? 'selected' : ''}>${sc.name}</option>`).join('');
+  };
+  // Picking a built-in map restarts the room on it (back to an empty lobby for everyone).
+  $('lobby').addEventListener('change', (e) => {
+    const el = e.target as HTMLSelectElement;
+    if (el.id !== 'lobby-builtin') return;
+    const sc = BUILTIN_SCENARIOS[el.value];
+    if (sc) link.send({ t: 'restart', scenario: sc });
+  });
   let lobbyPreview = false;
   /** Battalion whose properties are open in the lobby. */
   let lobbyUnit: string | null = null;

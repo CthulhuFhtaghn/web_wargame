@@ -21,7 +21,7 @@ Every battle starts in the **lobby**: a sheet over the map with a card for each 
 
 To play together, open the game in a second incognito tab or another browser. A player who reloads the page gets their forces back. If a player leaves mid-battle, their force's units can be commanded by the others, and anyone may take that force in the top bar (on a phone: Battalions tab, Forces). Each force's counters have their own tint.
 
-**Load map** starts a new battle on a scenario file (`*.wgmap.json`) for everyone in the room; the server checks the file again. **New battle** restarts the current map.
+**Load map** starts a new battle on a scenario file (`*.wgmap.json`) for everyone in the room; the server checks the file again. The map menu in the lobby does the same with a built-in map. **New battle** restarts the current map.
 
 ## Architecture
 
@@ -63,7 +63,7 @@ The **map editor** opens with the **Editor** button in the battle (or `#editor` 
 
 ## Rules implemented so far
 
-- **Objectives and turn limit** (from the scenario, `packages/engine/src/victory.ts`): the players win when every objective is met. Kinds: *destroy all monsters*; *hold* hexes (at once, or at the end of the last turn); *protect* hexes (a monster ending a turn there loses the battle); *survive* (keep N battalions or a share of HP until the turn limit). The players lose when all their units are gone, an objective fails, or the turn limit passes without a win. Objective hexes have a flag on the map (gold = hold, blue = protect); the list with progress is in the Battalions panel. A scenario without objectives plays as "destroy all monsters". River Bridgehead: destroy the monsters within 15 turns and keep them out of the field hospital (in the town on the west bank). Its five player forces are the five force templates, and it shows every terrain and overlay.
+- **Objectives and turn limit** (from the scenario, `packages/engine/src/victory.ts`): the players win when every objective is met. Kinds: *destroy all monsters*; *hold* hexes (at once, or at the end of the last turn); *protect* hexes (a monster ending a turn there loses the battle); *survive* (keep N battalions or a share of HP until the turn limit). The players lose when all their units are gone, an objective fails, or the turn limit passes without a win. Objective hexes have a flag on the map (gold = hold, blue = protect); the list with progress is in the Battalions panel. A scenario without objectives plays as "destroy all monsters". Two Rivers (the default map, for the first playtest): six template groups defend the town in the south-west from 24 monsters coming from the north-east, over two joining rivers; keep the monsters out of the town for 15 turns with at least 8 battalions left. River Bridgehead: destroy the monsters within 15 turns and keep them out of the field hospital (in the town on the west bank). Its five player forces are the five force templates, and it shows every terrain and overlay.
 
 Unit and weapon numbers come from the design doc [docs/unit-design.md](docs/unit-design.md) and live in `packages/engine/src/data.ts`.
 

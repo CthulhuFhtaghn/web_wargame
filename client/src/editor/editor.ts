@@ -1,7 +1,7 @@
 // Map editor: paint terrain, draw rivers and bridges on hex edges, place units of every force,
 // mark objectives, save and open scenario files, and start a test battle. Plan: docs/map-editor-plan.md.
 import {
-  FORCE_TEMPLATES, FORCE_TEMPLATE_KINDS, OVERLAYS, RIVER_BRIDGEHEAD, STACK_LIMIT, UNIT_TYPES, addForce, addObjective, brushCells, cellToHex, changeForce, edgeKey,
+  BUILTIN_SCENARIOS, DEFAULT_SCENARIO, FORCE_TEMPLATES, FORCE_TEMPLATE_KINDS, OVERLAYS, STACK_LIMIT, UNIT_TYPES, addForce, addObjective, brushCells, cellToHex, changeForce, edgeKey,
   edgeKeyToRef, fillTerrain, hasRiver, hexKey, hexToCell, moveUnit, newScenario, paintTerrain, parseHexKey, placeTemplate, placeUnit, removeForce,
   removeUnit, resizeMap, scenarioMapToGameMap, setRiver, terrainOf, toBattleVictory, toggleBridge, toggleObjectiveHex, unitAt,
   unitsIn, validateScenario, describeObjective, hasOverlayAt, overlaysOf, setOverlay,
@@ -74,7 +74,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     if (raw) {
       try { return JSON.parse(raw); } catch { /* broken draft: start from the built-in map */ }
     }
-    return structuredClone(RIVER_BRIDGEHEAD);
+    return structuredClone(DEFAULT_SCENARIO);
   };
   let doc: ScenarioFile = loadDraft();
   let tool: Tool = 'terrain';
@@ -483,7 +483,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
         <button id="ed-open">Open file…</button>
         <button id="ed-download">Download</button>
         <button id="ed-copy">Copy JSON</button>
-        <button id="ed-builtin">Load River Bridgehead</button>
+        ${Object.entries(BUILTIN_SCENARIOS).map(([id, sc]) => `<button data-builtin="${id}">Load ${esc(sc.name)}</button>`).join('')}
       </div>
       <input type="file" id="ed-file-input" accept=".json,application/json" hidden>
       <div class="muted ed-hint">Files are *.wgmap.json. The draft is also kept in this browser.</div>
@@ -536,6 +536,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     if (d.objDel) return change(() => { doc.victory!.objectives.splice(Number(d.objDel), 1); if (!doc.victory!.objectives.length && !doc.victory!.turnLimit) delete doc.victory; activeObjective = -1; });
     if (d.forceDel) return change(() => removeForce(doc, d.forceDel!, doc.forces.find((f) => f.id !== d.forceDel)?.id));
     if (d.unitDel) { const [o, i] = d.unitDel.split('|'); return change(() => removeUnit(doc, { owner: ownerOf(o), index: Number(i) })); }
+    if (d.builtin && BUILTIN_SCENARIOS[d.builtin]) return replaceDoc(structuredClone(BUILTIN_SCENARIOS[d.builtin]));
     switch (b.id) {
       case 'ed-add-force': return change(() => { placeOwner = addForce(doc); });
       case 'ed-resize': {
@@ -554,7 +555,6 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       case 'ed-copy':
         navigator.clipboard?.writeText(JSON.stringify(doc, null, 2)).then(() => toast('Copied'), () => toast('Copy is not allowed here'));
         return;
-      case 'ed-builtin': return replaceDoc(structuredClone(RIVER_BRIDGEHEAD));
       case 'ed-new': {
         const w = Number($<HTMLInputElement>('ed-new-w').value), h = Number($<HTMLInputElement>('ed-new-h').value);
         if (!(w >= 1 && h >= 1 && w * h <= 20000)) return toast('Size: whole numbers from 1, at most 20000 hexes');

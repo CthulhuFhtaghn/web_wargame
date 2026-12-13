@@ -39,3 +39,12 @@ body.mobile #side .panel[data-tab] { max-height: 42dvh; }
 .ed-tpl-icons svg { background: #c9dcf5; border-radius: 2px; }
 .ed-tpl-icons svg .sym { fill: none; stroke: #1b2230; stroke-width: 1.6; } .ed-tpl-icons svg .symfill { fill: #1b2230; }
 body.mobile .ed-templates button { min-height: 44px; }
+/* Spawn zones (random monster groups): editor only, never drawn in the battle. */
+.ed-zone { fill: var(--zc); fill-opacity: .12; stroke: var(--zc); stroke-opacity: .5; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.ed-zones.strong .ed-zone { fill-opacity: .3; stroke-opacity: .9; }
+.ed-zones.strong .ed-zone.active { fill-opacity: .45; stroke-width: 2.5; stroke-dasharray: none; }
+.ed-zone-label { fill: #fff; stroke: #000; stroke-width: 3px; paint-order: stroke; font-size: 11px; font-weight: 600; text-anchor: middle; opacity: .6; }
+.ed-zones.strong .ed-zone-label { opacity: 1; }
+.ed-group .ed-row { margin: 3px 0; }
+.ed-group .ed-grow { flex: 1; font-size: 13px; }
+.ed-zone-row button.active { border-color: var(--gold); }

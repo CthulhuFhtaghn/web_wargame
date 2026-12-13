@@ -4,6 +4,8 @@ import { axialToOffset, edgeKey, hexKey, offsetToAxial, parseHexKey, type Hex } 
 import { OVERLAYS, STACK_LIMIT, UNIT_TYPES, type Overlay, type Side, type Terrain } from './data.ts';
 import { normalizeStance } from './rules.ts';
 import { toBattleVictory } from './victory.ts';
+import { createRng } from './rng.ts';
+import { rollSpawns, validateSpawns } from './spawnZones.ts';
 import type { GameMap, GameState, Stance, Unit } from './types.ts';
 
 export const SCENARIO_FORMAT = 'wargame-scenario';
@@ -67,6 +69,24 @@ export interface Victory {
   objectives: Objective[];
 }
 
+/**
+ * A monster formation that is not on the map in the file: at battle start it takes a random spawn zone
+ * (one no other group took) and spreads its units evenly over it. Only the editor shows groups and zones;
+ * in the battle they are ordinary monsters.
+ */
+export interface MonsterGroup {
+  id: string;
+  name: string;
+  units: { type: string; count: number }[];
+}
+
+/** Hexes one random monster group may appear in. A hex belongs to at most one zone. */
+export interface SpawnZone {
+  id: string;
+  name: string;
+  hexes: Cell[];
+}
+
 export interface ScenarioFile {
   format: typeof SCENARIO_FORMAT;
   version: number;
@@ -75,6 +95,9 @@ export interface ScenarioFile {
   map: ScenarioMap;
   forces: Force[];
   monsters: ScenarioUnit[];
+  /** Random monster groups (see MonsterGroup); there must be at least as many spawnZones as groups. */
+  monsterGroups?: MonsterGroup[];
+  spawnZones?: SpawnZone[];
   /** Missing = destroy all monsters, no turn limit (the original rule). */
   victory?: Victory;
 }
@@ -166,7 +189,12 @@ export const scenarioToState = (s: ScenarioFile, seed = Date.now()): GameState =
     if (su.stance) unit.stance = normalizeStance(su.stance);
     return unit;
   };
-  const units = [...s.forces.flatMap((f) => f.units.map(place('players', f.id))), ...s.monsters.map(place('monsters', null))];
+  // Random groups are rolled with their own generator so the battle's dice stay as they were.
+  const spawned = rollSpawns(s, createRng((seed ^ 0x9e3779b9) >>> 0));
+  const units = [
+    ...s.forces.flatMap((f) => f.units.map(place('players', f.id))),
+    ...[...s.monsters, ...spawned].map(place('monsters', null)),
+  ];
   return {
     name: s.name,
     turn: 1,
@@ -292,8 +320,10 @@ export const validateScenario = (json: unknown, opts: ValidateOptions = {}): Sce
       f.units.forEach((u) => checkUnit(u, 'players', label));
     });
   }
-  if (!Array.isArray(json.monsters) || json.monsters.length === 0) errors.push('At least one monster is required');
+  if (!Array.isArray(json.monsters)) errors.push('monsters must be a list');
   else json.monsters.forEach((u) => checkUnit(u, 'monsters', 'Monsters'));
+  const groupUnits = validateSpawns(json, dims, terrainAt, occupants, errors);
+  if (Array.isArray(json.monsters) && json.monsters.length === 0 && groupUnits === 0) errors.push('At least one monster is required');
 
   // Victory
   const v = json.victory;

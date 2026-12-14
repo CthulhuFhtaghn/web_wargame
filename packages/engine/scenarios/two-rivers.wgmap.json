@@ -190,10 +190,10 @@
       "id": "motorized1",
       "name": "Motorized Group",
       "units": [
-        { "type": "motorized", "at": [13, 4] },
-        { "type": "motorized", "at": [12, 3] },
-        { "type": "motorized", "at": [14, 5] },
-        { "type": "recon", "at": [13, 3] }
+        { "type": "apc", "at": [13, 4] },
+        { "type": "motorized", "at": [13, 4], "aboard": true },
+        { "type": "apc", "at": [14, 5] },
+        { "type": "motorized", "at": [14, 5], "aboard": true }
       ]
     },
     {

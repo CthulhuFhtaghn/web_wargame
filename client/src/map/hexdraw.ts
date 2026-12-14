@@ -47,6 +47,9 @@ export const symbolSvg = (symbol: string): string => {
       return frame + '<path class="sym" d="M-13,-8 L13,8 M13,-8 L-13,8"/>';
     case 'motorized':
       return frame + '<path class="sym" d="M-13,-8 L13,8 M13,-8 L-13,8 M0,-8 L0,8"/>';
+    case 'apc':
+      // Armoured personnel carriers: infantry cross with a track oval (NATO mechanized infantry).
+      return frame + '<path class="sym" d="M-13,-8 L13,8 M13,-8 L-13,8"/><rect class="sym" x="-9" y="-4.5" width="18" height="9" rx="4.5"/>';
     case 'armor':
       return frame + '<rect class="sym" x="-9" y="-4.5" width="18" height="9" rx="4.5"/>';
     case 'recon':

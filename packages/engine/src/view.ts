@@ -26,7 +26,9 @@ export const viewFor = (state: GameState, side: Side): GameView => {
 export const turnRecordFor = (events: TurnEvent[], before: GameState, after: GameState, side: Side): TurnRecord => {
   const visible = eventsFor(events, after, side, before);
   const mentioned = new Set(visible.flatMap((e) =>
-    'unitId' in e ? [e.unitId] : e.type === 'bombard' ? [e.attackerId, ...e.shells.flatMap((s) => (s.targetId ? [s.targetId] : []))] : [e.attackerId, e.targetId]));
+    'unitId' in e ? [e.unitId]
+      : e.type === 'bombard' ? [e.attackerId, ...e.shells.flatMap((s) => (s.targetId ? [s.targetId] : []))]
+      : 'attackerId' in e ? [e.attackerId, e.targetId] : []));
   const seenBefore = new Set(viewFor(before, side).units.map((u) => u.id));
   const start = before.units.filter((u) => seenBefore.has(u.id) || mentioned.has(u.id)).map((u) => publicUnit(u, side));
   return { turn: before.turn, start: structuredClone(start), events: visible };
@@ -59,12 +61,16 @@ export const eventsFor = (events: TurnEvent[], state: GameState, side: Side, bef
       case 'moveBlocked':
       case 'advance':
       case 'retreat':
+      case 'heal':
       case 'embark':
       case 'disembark':
       case 'bailOut':
       case 'passengerHit':
       case 'transportFailed':
         return known.has(e.unitId);
+      // Key point control is public.
+      case 'capture':
+        return true;
       case 'destroyed':
         return sideOf.get(e.unitId) === side || known.has(e.unitId) ||
           events.some((x) => (x.type === 'attack' && x.targetId === e.unitId && sideOf.get(x.attackerId) === side) ||

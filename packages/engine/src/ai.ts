@@ -9,7 +9,7 @@ import { objectiveHexes } from './victory.ts';
  * - Otherwise move to the reachable hex closest to the nearest enemy.
  * - It knows only what the monsters see (vision and line of sight, shared by all monsters).
  *   With no player in sight, monsters push west, toward the players' side of the map.
- * - If the scenario marks objective hexes (hold / protect), monsters head for the nearest one instead
+ * - If the scenario marks objective hexes (hold / protect, key points to capture), monsters head for the nearest one instead
  *   and stay once they stand on it. They still attack whatever is in range first.
  */
 export const planMonsterOrders = (state: GameState): Record<string, Order> => {
@@ -20,7 +20,7 @@ export const planMonsterOrders = (state: GameState): Record<string, Order> => {
   // Movement plans may only use what the monsters know: their own units and the players they see.
   const known = state.units.filter((u) => u.side === 'monsters' || targets.includes(u));
   const claimed = new Set<string>();
-  const objectives = objectiveHexes(state.victory);
+  const objectives = objectiveHexes(state.victory, state.map);
   const objectiveKeys = new Set(objectives.map(hexKey));
 
   for (const m of monsters) {

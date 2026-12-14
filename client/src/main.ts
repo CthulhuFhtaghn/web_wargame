@@ -1,9 +1,10 @@
 import {
   UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, OVERLAY_COVER, ROAD_MOVE_COST, CITY_VEHICLE_COVER, CITY_INFANTRY_CLOSE_COMBAT_BONUS, validateOrder, weaponsInRange,
-  canAttack, hasAbility, visibleHexes, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
-  type BattleObjective, KEY_POINT_TYPES, capturedCount, visionOf, type GameMap, type KeyPoint,
-  type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
+  canAttack, hasAbility, visibleHexes, bombardError, scatterAt, areaFireRange, areaWeaponsInRange, scatterChance, packedTurns, expectedShellDamage,
+  whyCantEmbark, whyCantDisembark, plannedPos, isTransport, canRide, passengersOf, freeCapacity, transportCapacity, neighbors, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
+  type BattleObjective, type PassengerMode, KEY_POINT_TYPES, capturedCount, visionOf, type GameMap, type KeyPoint,
+  type ScenarioFile, type GameView, type Shell, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
 import { hexCenter, hexCorners, mapPixelSize } from './map/hexdraw.ts';
@@ -28,11 +29,13 @@ export function startBattle() {
   let selectedId: string | null = null;
   /** A selected hex (terrain info); mutually exclusive with selectedId. */
   let selectedHex: string | null = null;
-  const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; sheetFollowSelection(); };
-  const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; sheetFollowSelection(); };
+  const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; aimKey = null; sheetFollowSelection(); };
+  const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; aimKey = null; sheetFollowSelection(); };
   let hoverKey: string | null = null;
   /** Key point whose panel is open over the map (by id). */
   let openKeyPoint: string | null = null;
+  /** Touch: Area Fire aims with the first tap on a hex (shows the scatter chance), fires with a second tap or the Fire button. */
+  let aimKey: string | null = null;
   /** The player hid the victory/defeat banner. */
   let resultClosed = false;
   let historyLoaded = false;
@@ -150,7 +153,9 @@ export function startBattle() {
 
   // ---------- Helpers ----------
   const unitById = (id: string) => view?.units.find((u) => u.id === id);
-  const unitsAt = (k: string) => view?.units.filter((u) => hexKey(u.pos) === k) ?? [];
+  /** Units standing in a hex (passengers ride inside their transport and are not on the map). */
+  const unitsAt = (k: string) => view?.units.filter((u) => hexKey(u.pos) === k && !u.carriedBy) ?? [];
+  const cargoOf = (t: Unit) => (view ? passengersOf(view.units, t) : []);
   const keyPointIn = (k: string) => view?.map.keyPoints?.find((p) => hexKey(p.hex) === k);
   const keyPointName = (id: string) => view?.map.keyPoints?.find((p) => p.id === id)?.name ?? 'key point';
   /** The unit drawn on top of a stack: the selected one if it is there, otherwise the last one. */
@@ -173,10 +178,45 @@ export function startBattle() {
     return reachCache.r;
   };
   const targetsFor = (u: Unit) => view!.units.filter((t) => t.side !== u.side && canAttack(u, t) && hasLineOfFire(view!.map, u, t));
+  /** Hexes a passenger may unload into: its transport's hex and the ones next to it, now or where the transport is going. */
+  const unloadHexes = (p: Unit): Set<string> => {
+    const t = p.carriedBy ? unitById(p.carriedBy) : undefined;
+    if (!t || !view) return new Set();
+    const around = [t.pos, plannedPos(t, view.orders)].flatMap((h) => [h, ...neighbors(h)]);
+    return new Set(around.filter((h) => view!.map.tiles[hexKey(h)] && !whyCantDisembark(view!.map, view!.units, p, h, view!.orders)).map(hexKey));
+  };
+  /** Friendly transports this unit may board now (same or adjacent hex, room, the transport's setting allows it). */
+  const transportsFor = (u: Unit) =>
+    canRide(u) && !u.carriedBy ? view!.units.filter((t) => t.id !== u.id && isTransport(t) && !whyCantEmbark(view!.map, view!.units, u, t, view!.orders)) : [];
   /** Assault is the only way to attack: melee units, or a target reachable only by melee weapons. */
   const assaultOnly = (u: Unit, t: Unit) => mustAssault(u) || weaponsInRange(u, hexDistance(u.pos, t.pos)).length === 0;
   /** Both fire and assault are possible: the order gets an "Assault" option. */
   const assaultOptional = (u: Unit, t: Unit) => hexDistance(u.pos, t.pos) === 1 && !assaultOnly(u, t) && !hasAbility(u, 'cantAssault');
+  /** Area Fire (heavy artillery): can the selected unit shell this hex now? Seen or not: the fog doesn't stop it. */
+  const canBombard = (u: Unit, k: string) => hasAbility(u, 'areaFire') && !bombardError(view!.map, u, parseHexKey(k));
+  const pct = (p: number) => `${Math.round(p * 100)}%`;
+  /** Scatter chance and the expected result of shelling a hex, for the hover / aim preview and the current order. */
+  function bombardForecast(u: Unit, k: string) {
+    const h = parseHexKey(k);
+    const d = hexDistance(u.pos, h);
+    const shells = areaWeaponsInRange(u, d).reduce((n, w) => n + w.count, 0);
+    const scatter = scatterAt(u, h) ?? 0;
+    const here = unitsAt(k);
+    const enemies = here.filter((t) => t.side !== u.side);
+    const dealt = enemies.reduce((sum, t) => sum + expectedShellDamage(view!.map, u, t, here.length, false), 0);
+    const friends = here.filter((t) => t.side === u.side).length;
+    const seen = view!.visible.includes(k);
+    return { d, shells, scatter, dealt, enemies: enemies.length, friends, seen };
+  }
+  const bombardLine = (u: Unit, k: string) => {
+    const f = bombardForecast(u, k);
+    return `<div>Range <b>${f.d}</b> · <b>${f.shells}</b> shell${f.shells === 1 ? '' : 's'} · scatter <b>${pct(f.scatter)}</b> per shell</div>` +
+      (!f.seen ? '<div class="muted">Hex not in sight: you will see where the shells fall, but not what they hit.</div>'
+        : f.enemies ? `<div>Expected on enemies here ≈ <b>${f.dealt.toFixed(1)}</b> <span class="muted">(before cover from defending)</span></div>`
+        : '<div class="muted">No enemy seen in this hex.</div>') +
+      (f.friends || neighbors(parseHexKey(k)).some((n) => unitsAt(hexKey(n)).some((x) => x.side === u.side))
+        ? '<div class="bad">Own units at or next to the target: scattered shells can hit them.</div>' : '');
+  };
   const attackOrder = (targetId: string, assault: boolean): Order => (assault ? { kind: 'attack', targetId, assault: true } : { kind: 'attack', targetId });
 
   /** Expected outcome of an attack, as a range: the low end if the target defends (no order), the high end if it does not. */
@@ -193,7 +233,7 @@ export function startBattle() {
   function issue(unit: Unit, order: Order | null) {
     if (!view) return;
     if (order) {
-      const check = validateOrder(view.map, view.units, new Set(view.visible), unit, order);
+      const check = validateOrder(view.map, view.units, new Set(view.visible), unit, order, view.orders);
       if (!check.ok) return toast(check.error);
       order = check.order;
       view.orders[unit.id] = order; // optimistic; the server echoes the real state
@@ -226,10 +266,13 @@ export function startBattle() {
     const sel = selected();
     const selMine = !replay && sel && mine(sel) && canIssue();
     const reach = selMine ? reachFor(sel) : null;
+    const unload = selMine && sel.carriedBy ? unloadHexes(sel) : null;
     const targets = new Set(selMine ? targetsFor(sel).map((t) => t.id) : []);
+    const area = selMine && hasAbility(sel, 'areaFire') && !packedTurns(sel) ? sel : null;
 
     let html = '<defs>' +
       '<marker id="arrow-move" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0d060"/></marker>' +
+      '<marker id="arrow-transport" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6fd39a"/></marker>' +
       '<marker id="arrow-attack" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ff5a4e"/></marker>' +
       '</defs>';
 
@@ -240,6 +283,8 @@ export function startBattle() {
       const hex = parseHexKey(k);
       if (!visible.has(k)) html += `<polygon class="fog" points="${hexCorners(hex)}"/>`;
       if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
+      if (area && canBombard(area, k)) html += `<polygon class="barrage-range" points="${hexCorners(hex)}"/>`;
+      if (unload?.has(k)) html += `<polygon class="unload" points="${hexCorners(hex)}"/>`;
       if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
     }
     html += objectivesSvg(view.victory);
@@ -250,6 +295,7 @@ export function startBattle() {
     if (!replay) for (const e of lastRecord()?.events ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
 
     // Existing orders of our side
+    const aimed = new Set<string>();
     for (const [id, order] of replay ? [] : Object.entries(view.orders)) {
       const u = unitById(id);
       if (!u) continue;
@@ -258,6 +304,34 @@ export function startBattle() {
         const t = unitById(order.targetId);
         if (t) html += polyline([u.pos, t.pos], order.assault ? 'order-attack order-assault' : 'order-attack', 'arrow-attack', true);
       }
+      if (order.kind === 'embark') {
+        const t = unitById(order.transportId);
+        if (t && hexKey(t.pos) !== hexKey(u.pos)) html += polyline([u.pos, plannedPos(t, view.orders)], 'order-transport', 'arrow-transport', true);
+      }
+      if (order.kind === 'disembark') {
+        const t = u.carriedBy ? unitById(u.carriedBy) : undefined;
+        const from = t ? plannedPos(t, view.orders) : u.pos;
+        if (hexKey(from) !== hexKey(order.to)) html += polyline([from, order.to], 'order-transport', 'arrow-transport');
+        else html += `<circle class="order-transport" cx="${hexCenter(from).x}" cy="${hexCenter(from).y}" r="27"/>`;
+      }
+      if (order.kind === 'bombard') {
+        html += polyline([u.pos, order.hex], 'order-attack order-bombard', 'arrow-attack', true);
+        // Several batteries on one hex: one mark, with the worst scatter chance among them.
+        if (aimed.has(hexKey(order.hex))) continue;
+        aimed.add(hexKey(order.hex));
+        const worst = Math.max(...Object.entries(view.orders).flatMap(([oid, o]) => {
+          const ou = unitById(oid);
+          return o.kind === 'bombard' && ou && hexKey(o.hex) === hexKey(order.hex) ? [scatterAt(ou, o.hex) ?? 0] : [];
+        }));
+        html += aimMark(order.hex, worst, 'order');
+      }
+    }
+    // Area Fire aim under the cursor (or the first tap on touch): target mark, the hexes a shell may scatter to, the chance.
+    const aim = area && (aimKey ?? hoverKey);
+    if (area && aim && canBombard(area, aim)) {
+      const h = parseHexKey(aim);
+      html += polyline([area.pos, h], 'hover-path');
+      html += aimMark(h, scatterAt(area, h) ?? 0, 'aim');
     }
 
     // Path preview under the cursor
@@ -268,7 +342,8 @@ export function startBattle() {
 
     // Units
     // Units: stacks are drawn fanned out, the selected unit on top.
-    const drawn = replay ? [...replay.units.values()].filter((u) => replayOpacity(replay!, u) > 0) : view.units;
+    // Passengers ride inside their transport: only the transport is drawn, with a passenger count.
+    const drawn = (replay ? [...replay.units.values()].filter((u) => replayOpacity(replay!, u) > 0) : view.units).filter((u) => !u.carriedBy);
     const stacks = new Map<string, Unit[]>();
     for (const u of drawn) stacks.set(hexKey(u.pos), [...(stacks.get(hexKey(u.pos)) ?? []), u]);
     for (const here of stacks.values()) {
@@ -283,6 +358,16 @@ export function startBattle() {
     html += keyPointsSvg(kpMap, 'badge', { interactive: true, selected: openKeyPoint });
 
     svg.innerHTML = html;
+  }
+
+  /** Area Fire target: a crosshair in the hex, its neighbours outlined (where scattered shells land), and the scatter chance. */
+  function aimMark(h: Hex, scatter: number, cls: 'aim' | 'order') {
+    const c = hexCenter(h);
+    let out = `<g class="aim-mark ${cls}">`;
+    for (const n of neighbors(h)) if (view!.map.tiles[hexKey(n)]) out += `<polygon class="scatter-hex" points="${hexCorners(n)}"/>`;
+    out += `<circle cx="${c.x}" cy="${c.y}" r="14"/><line x1="${c.x - 20}" y1="${c.y}" x2="${c.x + 20}" y2="${c.y}"/><line x1="${c.x}" y1="${c.y - 20}" x2="${c.x}" y2="${c.y + 20}"/>`;
+    out += `<text class="aim-label" x="${c.x}" y="${c.y - 24}">scatter ${pct(scatter)}</text></g>`;
+    return out;
   }
 
   function polyline(hexes: Hex[], cls: string, marker?: string, shorten = false) {
@@ -308,6 +393,7 @@ export function startBattle() {
       tint: u.side === 'players' ? forceTint(u.owner) : undefined,
       selected: isSel, targetable, locked: u.side === 'players' && !mine(u), offset, at, opacity,
       badge: !order && !replay && u.side === view!.side ? 'defend' : order ? 'order' : undefined,
+      cargo: [...(replay ? replay.units.values() : view!.units)].filter((p) => p.carriedBy === u.id && p.hp > 0).map((p) => ({ unit: p, tint: forceTint(p.owner) })),
     });
   }
 
@@ -406,7 +492,20 @@ export function startBattle() {
     const here = unitsAt(k);
     const sel = selected();
 
-    if (sel && mine(sel) && canIssue()) {
+    if (sel && mine(sel) && canIssue() && hasAbility(sel, 'areaFire') && canBombard(sel, k)) {
+      // Area Fire: mouse fires at once (the hover showed the scatter chance); touch aims first, a second tap fires.
+      if (isMobile && aimKey !== k) { aimKey = k; return render(); }
+      return issue(sel, { kind: 'bombard', hex: parseHexKey(k) });
+    }
+    if (sel && mine(sel) && canIssue() && hasAbility(sel, 'areaFire') && packedTurns(sel) && here.some((u) => u.side !== sel.side))
+      return toast(bombardError(view.map, sel, parseHexKey(k))!);
+    if (sel && mine(sel) && canIssue() && sel.carriedBy) {
+      // A passenger: a click on a highlighted hex unloads it there.
+      if (unloadHexes(sel).has(k)) return issue(sel, { kind: 'disembark', to: parseHexKey(k) });
+    } else if (sel && mine(sel) && canIssue()) {
+      // A friendly transport in the next hex: board it.
+      const ride = k !== hexKey(sel.pos) ? transportsFor(sel).find((t) => hexKey(t.pos) === k || hexKey(plannedPos(t, view!.orders)) === k) : undefined;
+      if (ride) return issue(sel, { kind: 'embark', transportId: ride.id });
       const enemies = here.filter((u) => u.side !== sel.side && canAttack(sel, u) && hasLineOfFire(view!.map, sel, u));
       if (enemies.length) {
         // In an enemy stack, aim at the target we expect to hurt most.
@@ -485,6 +584,19 @@ export function startBattle() {
       <li>Off: the unit holds its ground.</li>
     </ul></div>`,
   };
+  HELP.passengers = `<div class="info"><b>Passengers</b> <span class="muted">(standing order, kept every turn)</span>
+    <ul>
+      <li>Who may board this transport: only battalions of its own force, or any friendly battalion (an ally's too).</li>
+    </ul></div>`;
+  HELP.transport = `<div class="info"><b>Transport</b>
+    <ul>
+      <li>A foot battalion boards a friendly transport in its own or the next hex: its order for the turn. It gets in at the end of the turn.</li>
+      <li>Passengers move with the transport. They can't shoot or see, can't be targeted, and the enemy doesn't see them.</li>
+      <li>When the transport takes damage, its passengers suffer too: half of the share of HP the transport lost.</li>
+      <li>To get out, select the passenger and click a highlighted hex: the transport's hex or one next to it (also where the transport is going this turn). It happens at the end of the turn, after fire.</li>
+      <li>If the transport is destroyed, its surviving passengers are left in its hex.</li>
+    </ul></div>`;
+  const PASSENGER_LABEL: Record<PassengerMode, string> = { own: 'Own force only', any: 'Any friendly unit' };
   const RF_LABEL: Record<Stance['returnFire'], string> = { any: 'Any targets', light: 'Light armor only', heavy: 'Heavy armor only', never: 'Never' };
 
   function setStance(u: Unit, patch: Partial<Stance>) {
@@ -558,6 +670,7 @@ export function startBattle() {
   // ---------- Side panels ----------
   const BLOCK_TEXT = { zoc: 'enemy zone of control', occupied: 'path blocked by the enemy', full: 'hex is full', contact: 'enemy spotted' } as const;
   const FAIL_TEXT = { outOfRange: 'target out of range', notVisible: 'target not visible', noLineOfSight: 'no line of sight', targetGone: 'target is gone' } as const;
+  const TRANSPORT_FAIL_TEXT = { tooFar: 'the transport is too far', full: 'the transport is full', notAllowed: 'the transport takes only its own force', transportGone: 'the transport is gone', blocked: 'no room to get out' } as const;
   let historyOpen = false;
 
   /** One line of a unit's history, written from that unit's point of view. */
@@ -567,10 +680,20 @@ export function startBattle() {
       case 'moveBlocked': return e.unitId === id ? `<span class="muted">stopped: ${BLOCK_TEXT[e.reason]}</span>` : null;
       case 'destroyed': return e.unitId === id ? '<b class="bad">destroyed</b>' : null;
       case 'advance': return e.unitId === id ? 'advanced into the captured hex' : null;
+      case 'embark': return e.unitId === id ? `boarded ${label(e.transportId)}` : e.transportId === id ? `took aboard ${label(e.unitId)}` : null;
+      case 'disembark': return e.unitId === id ? `got out of ${label(e.transportId)}` : e.transportId === id ? `unloaded ${label(e.unitId)}` : null;
+      case 'bailOut': return e.unitId === id ? '<span class="bad">transport destroyed: bailed out</span>' : null;
+      case 'passengerHit': return e.unitId === id ? `<span class="bad">took <b>${e.damage}</b> damage inside ${label(e.transportId)}</span>` : null;
+      case 'transportFailed': return e.unitId === id ? `<span class="muted">${label(e.transportId)}: couldn't ${unitById(id)?.carriedBy ? 'get out' : 'board'}, ${TRANSPORT_FAIL_TEXT[e.reason]}</span>` : null;
       case 'retreat': return e.unitId === id ? '<span class="bad">retreated after losses</span>' : null;
       case 'attackFailed': return e.attackerId === id ? `<span class="muted">attack on ${label(e.targetId)} failed: ${FAIL_TEXT[e.reason]}</span>` : null;
       case 'heal': return e.unitId === id ? `<span class="good">recovered ${e.amount} HP in ${escapeHtml(keyPointName(e.keyPointId))}</span>` : null;
       case 'capture': return null;
+      case 'bombard': {
+        if (e.attackerId === id) return `<span class="good">shelled hex ${e.aim.q}, ${e.aim.r}: ${shellSummary(e.shells)}${e.damage ? `, dealt <b>${e.damage}</b>` : ''}</span>`;
+        const mineHit = e.shells.filter((s) => s.targetId === id);
+        return mineHit.length ? `<span class="bad">took <b>${mineHit.reduce((a, s) => a + s.damage, 0)}</b> damage from ${label(e.attackerId)} (${mineHit.length} shell${mineHit.length === 1 ? '' : 's'})</span>` : null;
+      }
       case 'attack':
         if (e.attackerId === id)
           return `<span class="good">${e.returnFire ? 'return fire at' : e.assault ? 'assaulted' : 'attacked'} ${label(e.targetId)}: dealt <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} hits${e.rerolled ? `, ${e.rerolled} rerolled` : ''}, ${e.saved} saved)</span>`;
@@ -578,6 +701,21 @@ export function startBattle() {
           return `<span class="bad">took <b>${e.damage}</b> damage from ${label(e.attackerId)}${e.returnFire ? ' (return fire)' : e.assault ? ' (assault)' : ''}</span>`;
         return null;
     }
+  }
+
+  /** "3 shells, 1 scattered, 2 hits, 1 saved by armor, 1 fell out of sight" (hits only where the result is known). */
+  function shellSummary(shells: Shell[]) {
+    const n = shells.length, sc = shells.filter((s) => s.scattered).length;
+    const known = shells.filter((s) => s.targetId);
+    const hits = known.filter((s) => s.hit).length, saved = known.filter((s) => s.saved).length;
+    const unseen = shells.filter((s) => !s.targetId && !s.seen).length;
+    const empty = shells.filter((s) => !s.targetId && s.seen).length;
+    const parts = [`${n} shell${n === 1 ? '' : 's'}`, `${sc} scattered`];
+    if (known.length) parts.push(`${hits} of ${known.length} hit`);
+    if (saved) parts.push(`${saved} saved by armor`);
+    if (empty) parts.push(`${empty} on empty ground`);
+    if (unseen) parts.push(`${unseen} fell out of sight`);
+    return parts.join(', ');
   }
 
   function unitHistoryHtml(id: string): string {
@@ -597,6 +735,9 @@ export function startBattle() {
   function orderText(o: Order | undefined): string {
     if (!o) return 'defend';
     if (o.kind === 'move') return `move ${o.path.length} hex${o.path.length === 1 ? '' : 'es'}`;
+    if (o.kind === 'bombard') return `shell hex ${o.hex.q}, ${o.hex.r}`;
+    if (o.kind === 'embark') return `board: ${label(o.transportId)}`;
+    if (o.kind === 'disembark') return 'unload';
     return `${o.assault ? 'assault' : 'attack'}: ${label(o.targetId)}`;
   }
 
@@ -657,7 +798,7 @@ export function startBattle() {
     el.querySelector('[data-act=open-kp]')?.addEventListener('click', () => { openKeyPoint = keyPointIn(k)?.id ?? null; render(); });
   }
 
-  const ABILITY_NAME: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault" };
+  const ABILITY_NAME: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault", areaFire: 'Area Fire' };
 
   /** HP, stats, weapons and abilities of a unit (Selected panel and the lobby). */
   function unitStatsHtml(u: Unit) {
@@ -672,10 +813,26 @@ export function startBattle() {
         <div class="stat"><b>${t.defence}</b><span>defence</span></div>
         <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
         <div class="stat"><b>${visionOf(view!.map, u)}</b><span>vision${visionOf(view!.map, u) > t.vision ? ' (key point)' : ''}</span></div>
+        ${isTransport(u) ? `<div class="stat"><b>${transportCapacity(u) - freeCapacity(view!.units, u)}/${transportCapacity(u)}</b><span>passengers</span></div>` : ''}
         <div class="stat"><b>${hexName(hexKey(u.pos))} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view!.map, u.pos)}</b><span>terrain · units in hex</span></div>
       </div>
       <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
-      ${t.abilities.map((a) => `<span class="abil">${ABILITY_NAME[a]}</span>`).join('')}`;
+      ${t.abilities.map((a) => `<span class="abil">${ABILITY_NAME[a]}${a === 'deploy' && t.deployTurns ? ` (${t.deployTurns} turns)` : ''}</span>`).join('')}
+      ${areaFireHtml(u)}`;
+  }
+
+  /** Area Fire units: range, scatter chance by distance, deploy state. */
+  function areaFireHtml(u: Unit) {
+    const r = areaFireRange(u);
+    if (!r) return '';
+    const sc = currentWeapons(u).find((w) => w.weapon.scatter)!.weapon.scatter!;
+    const at = (d: number) => `${d}: <b>${pct(scatterChance(sc, d))}</b>`;
+    const mid = Math.round((r.min + r.max) / 2);
+    const packed = packedTurns(u);
+    const t = unitType(u);
+    return `<div class="area-info"><div><b>Area Fire</b> at a hex ${r.min}–${r.max} away, seen or not. Each shell may scatter into a neighbouring hex.</div>
+      <div class="muted">Scatter by range: ${[r.min, mid, r.max].map(at).join(' · ')}</div>
+      ${t.deployTurns ? `<div class="${packed ? 'bad' : 'good'}">${packed ? `Deploying: can fire in ${packed} turn${packed === 1 ? '' : 's'} if it stands still` : `Deployed. Moving packs it up for ${t.deployTurns} turns.`}</div>` : ''}</div>`;
   }
 
   function renderUnitPanel() {
@@ -706,6 +863,8 @@ export function startBattle() {
         if (mine(u) && canIssue() && assaultOptional(u, tgt))
           html += `<div class="order-opt"><label><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault</label><button class="help" data-act="assault-help" title="What does an assault do?">?</button></div>`;
       }
+      if (o?.kind === 'bombard') html += `<div class="order-sum">${bombardLine(u, hexKey(o.hex))}</div>`;
+      html += transportHtml(u, o);
       if (o?.kind === 'move' && mine(u) && canIssue())
         html += `<div class="order-opt"><label><input type="checkbox" data-act="contact" ${o.stopOnContact ? 'checked' : ''}> Stop on contact</label><button class="help" data-help="contact" title="What is this?">?</button></div>`;
       else if (o?.kind === 'move' && o.stopOnContact) html += '<div class="order-sum muted">Stops on contact</div>';
@@ -718,8 +877,15 @@ export function startBattle() {
         <div class="st-row"><span>Return fire</span><select data-act="rf" ${dis}>${(Object.keys(RF_LABEL) as Stance['returnFire'][])
           .map((m) => `<option value="${m}" ${st.returnFire === m ? 'selected' : ''}>${RF_LABEL[m]}</option>`).join('')}</select><button class="help" data-help="returnFire" title="What is this?">?</button></div>
         <div class="st-row"><span>Retreat</span><input type="range" min="0" max="90" step="10" value="${st.retreatAt}" data-act="retreat" ${dis}><b class="st-val">${retreatLabel(st.retreatAt)}</b><button class="help" data-help="retreat" title="What is this?">?</button></div>
+        ${isTransport(u) ? `<div class="st-row"><span>Passengers</span><select data-act="passengers" ${dis}>${(Object.keys(PASSENGER_LABEL) as PassengerMode[])
+          .map((m) => `<option value="${m}" ${st.passengers === m ? 'selected' : ''}>${PASSENGER_LABEL[m]}</option>`).join('')}</select><button class="help" data-help="passengers" title="What is this?">?</button></div>` : ''}
       </div>`;
-      if (mine(u)) {
+      const aimAt = aimKey ?? hoverKey;
+      if (mine(u) && canIssue() && hasAbility(u, 'areaFire') && aimAt && aimAt !== hexKey(u.pos)) {
+        const err = bombardError(view.map, u, parseHexKey(aimAt));
+        html += err ? `<div class="preview">${err}</div>`
+          : `<div class="preview"><div class="muted">Shell this hex${aimKey ? '' : ' (click to order)'}:</div>${bombardLine(u, aimAt)}${aimKey ? '<button class="primary" data-act="fire">Fire</button> <span class="muted">or tap the hex again</span>' : ''}</div>`;
+      } else if (mine(u)) {
         // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
         const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;
         if (hovered && hovered.side !== u.side) {
@@ -739,6 +905,7 @@ export function startBattle() {
     html += unitHistoryHtml(u.id);
     el.innerHTML = html;
     el.querySelector('[data-act=clear]')?.addEventListener('click', () => issue(u, null));
+    el.querySelector('[data-act=fire]')?.addEventListener('click', () => { if (aimKey) issue(u, { kind: 'bombard', hex: parseHexKey(aimKey) }); });
     el.querySelector<HTMLElement>('[data-act=assault-help]')?.addEventListener('click', (ev) => {
       const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
       openInfo(ASSAULT_HELP, r.left, r.bottom + 6);
@@ -749,6 +916,13 @@ export function startBattle() {
       const r = b.getBoundingClientRect();
       openInfo(HELP[b.dataset.help!], r.left, r.bottom + 6);
     }));
+    el.querySelector<HTMLSelectElement>('[data-act=passengers]')?.addEventListener('change', (ev) => setStance(u, { passengers: (ev.target as HTMLSelectElement).value as PassengerMode }));
+    el.querySelectorAll<HTMLElement>('[data-board]').forEach((b) => b.addEventListener('click', () => issue(u, { kind: 'embark', transportId: b.dataset.board! })));
+    el.querySelector('[data-act=unload-here]')?.addEventListener('click', () => {
+      const t = u.carriedBy ? unitById(u.carriedBy) : undefined;
+      if (t) issue(u, { kind: 'disembark', to: plannedPos(t, view!.orders) });
+    });
+    el.querySelectorAll<HTMLElement>('[data-select]').forEach((b) => b.addEventListener('click', () => { selectUnit(b.dataset.select!); render(); }));
     el.querySelector<HTMLSelectElement>('[data-act=rf]')?.addEventListener('change', (ev) => setStance(u, { returnFire: (ev.target as HTMLSelectElement).value as Stance['returnFire'] }));
     const slider = el.querySelector<HTMLInputElement>('[data-act=retreat]');
     // Update the label while dragging; send only on release (a re-render mid-drag would drop the slider).
@@ -756,6 +930,26 @@ export function startBattle() {
     slider?.addEventListener('change', () => setStance(u, { retreatAt: +slider.value }));
     const det = el.querySelector('details');
     det?.addEventListener('toggle', () => { historyOpen = det.open; });
+  }
+
+  /** Transport block of the unit panel: who rides in a transport, where a passenger is, which transports a unit can board. */
+  function transportHtml(u: Unit, o: Order | undefined): string {
+    const can = mine(u) && canIssue();
+    const help = '<button class="help" data-help="transport" title="How does transport work?">?</button>';
+    const row = (x: Unit) => `<div class="unit-row" data-select="${x.id}"><span class="nm">${forceDot(x.owner)}${label(x.id)}</span><span class="muted">${x.hp}/${unitType(x).hp}</span></div>`;
+    if (u.carriedBy) {
+      const t = unitById(u.carriedBy);
+      let html = `<div class="transport"><h3>Aboard ${help}</h3>${t ? row(t) : ''}`;
+      if (can && o?.kind !== 'disembark') html += `<div class="order-sum muted">${isMobile ? 'Tap' : 'Click'} a green hex to get out there, or</div><button data-act="unload-here">Get out in the transport's hex</button>`;
+      return html + '</div>';
+    }
+    if (isTransport(u)) {
+      const cargo = cargoOf(u);
+      return `<div class="transport"><h3>Passengers ${cargo.length}/${transportCapacity(u)} ${help}</h3>${cargo.length ? cargo.map(row).join('') : '<div class="muted">Empty</div>'}</div>`;
+    }
+    const rides = can && o?.kind !== 'embark' ? transportsFor(u) : [];
+    if (!rides.length) return '';
+    return `<div class="transport"><h3>Transport ${help}</h3>${rides.map((t) => `<button data-board="${t.id}">Board ${label(t.id)}</button>`).join(' ')}</div>`;
   }
 
   function renderUnitList() {
@@ -766,7 +960,7 @@ export function startBattle() {
         const o = view!.orders[u.id];
         const t = unitType(u);
         return `<div class="unit-row ${u.id === selectedId ? 'sel' : ''} ${mine(u) ? '' : 'locked'}" data-id="${u.id}">
-          <span class="nm">${forceDot(u.owner)}${label(u.id)}</span><span class="muted">${u.hp}/${t.hp}</span>
+          <span class="nm">${forceDot(u.owner)}${label(u.id)}${u.carriedBy ? ' <span class="muted">(aboard)</span>' : ''}</span><span class="muted">${u.hp}/${t.hp}</span>
           <span class="ord ${o ? 'has' : ''}">${o ? '✓ ' + orderText(o).split(':')[0] : 'defend'}</span></div>`;
       })
       .join('');
@@ -789,7 +983,13 @@ export function startBattle() {
           case 'move': return `<div>${label(e.unitId)}: moved ${e.path.length} hex${e.path.length === 1 ? '' : 'es'}</div>`;
           case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}</div>`;
           case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} ${e.assault ? 'assaults' : '→'} ${label(e.targetId)}${e.returnFire ? ' (return fire)' : ''}: ${e.shots} shots, ${e.hits} hits${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage <b>${e.damage}</b></div>`;
+          case 'bombard': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} shells hex ${e.aim.q}, ${e.aim.r}: ${shellSummary(e.shells)}, damage <b>${e.damage}</b></div>`;
           case 'advance': return `<div>${label(e.unitId)}: advanced into the captured hex</div>`;
+          case 'embark': return `<div>${label(e.unitId)}: boarded ${label(e.transportId)}</div>`;
+          case 'disembark': return `<div>${label(e.unitId)}: got out of ${label(e.transportId)}</div>`;
+          case 'bailOut': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: bailed out of the destroyed ${label(e.transportId)}</div>`;
+          case 'passengerHit': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: hit inside ${label(e.transportId)}, damage <b>${e.damage}</b></div>`;
+          case 'transportFailed': return `<div class="muted">${label(e.unitId)}: ${label(e.transportId)}, ${TRANSPORT_FAIL_TEXT[e.reason]}</div>`;
           case 'retreat': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: retreated after losses</div>`;
           case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}</div>`;
           case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: destroyed</b></div>`;
@@ -824,8 +1024,8 @@ export function startBattle() {
     $('hint').textContent = phase === 'lobby'
       ? `Map preview (${free} force${free === 1 ? '' : 's'} still free). ${isMobile ? 'Tap' : 'Click'} a battalion to see it.`
       : isMobile
-      ? (!myForces.length ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? 'Tap a hex to move, an enemy to attack. Long press: hex menu' : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
-      : !myForces.length ? 'You hold no force: you are a spectator. Take a free force in the top bar if a player has left.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
+      ? (!myForces.length ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? (hasAbility(sel, 'areaFire') ? 'Tap a hex in range to aim, tap again to fire. Long press: hex menu' : 'Tap a hex to move, an enemy to attack. Long press: hex menu') : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
+      : !myForces.length ? 'You hold no force: you are a spectator. Take a free force in the top bar if a player has left.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) && hasAbility(sel, 'areaFire') ? 'Left click a hex in the shaded range to shell it (fog too), an adjacent hex to move; no order = defend. Del cancels, Esc deselects' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
     const ov = $('overlay');
     // The result is a small banner, not a modal: the battlefield stays visible and can still be inspected.
     if (view.status === 'orders') resultClosed = false;
@@ -1135,6 +1335,92 @@ export function startBattle() {
           });
           break;
         }
+        case 'bombard': {
+          // Shells fly one after another from the guns to where each fell; scattered ones veer off to a neighbouring hex.
+          const own = knownUnits.get(e.attackerId)?.side === view?.side;
+          const applied = new Set<number>();
+          const land = (i: number) => {
+            if (applied.has(i)) return;
+            applied.add(i);
+            const s = e.shells[i];
+            const u = s.targetId ? r.units.get(s.targetId) : undefined;
+            if (u) u.hp = Math.max(0, u.hp - s.damage);
+          };
+          const n = e.shells.length;
+          const FLIGHT = 0.5;
+          steps.push({
+            dur: 900 + 350 * n,
+            caption: `${label(e.attackerId)} shells hex ${e.aim.q}, ${e.aim.r}: ${shellSummary(e.shells)}, damage ${e.damage}`,
+            frame: (t) => {
+              const a = posOf(e.attackerId) ?? hexCenter(e.aim);
+              const aimC = hexCenter(e.aim);
+              let fx = `<g class="aim-mark replay"><circle cx="${aimC.x}" cy="${aimC.y}" r="14"/></g>`;
+              e.shells.forEach((s, i) => {
+                const start = (i / n) * (1 - FLIGHT);
+                const k = (t - start) / FLIGHT;
+                if (k <= 0) return;
+                const b = hexCenter(s.at);
+                if (k < 0.55) {
+                  // Arc: rises toward the aimed hex, the scattered shell bends to where it really lands.
+                  const kk = k / 0.55;
+                  const p = lerp(a, lerp(aimC, b, kk * kk), kk);
+                  fx += `<circle class="shell" cx="${p.x}" cy="${(p.y - Math.sin(Math.PI * kk) * 40).toFixed(1)}" r="4"/>`;
+                  return;
+                }
+                land(i);
+                const tt = Math.min(1, (k - 0.55) / 0.45);
+                fx += `<circle class="burst ${s.scattered ? 'scattered' : ''}" cx="${b.x}" cy="${b.y}" r="${(8 + 22 * tt).toFixed(1)}" opacity="${(1 - tt).toFixed(2)}"/>`;
+                const text = s.targetId ? (s.damage > 0 ? `−${s.damage}` : s.hit ? 'saved' : 'miss') : s.scattered ? 'scatter' : '';
+                if (text) fx += floater(b, text, s.damage > 0 ? 'fl-dmg' : 'fl-miss', tt, -14 * (i % 2));
+              });
+              if (t > 0.6 && e.damage > 0 && own && shown(e.attackerId)) fx += floater(a, `dealt ${e.damage}`, 'fl-dealt', (t - 0.6) / 0.4, -4);
+              r.fx = fx;
+            },
+            end: () => { e.shells.forEach((_, i) => land(i)); r.fx = ''; },
+          });
+          break;
+        }
+        case 'embark': {
+          const sl = slide(e.unitId, e.from, e.to);
+          steps.push({
+            dur: 450, caption: `${label(e.unitId)}: boards ${label(e.transportId)}`, frame: sl.frame,
+            end: () => { sl.end(); const u = r.units.get(e.unitId); if (u) u.carriedBy = e.transportId; seeAgain(); },
+          });
+          break;
+        }
+        case 'disembark': {
+          const sl = slide(e.unitId, e.from, e.to);
+          const out = () => { const u = r.units.get(e.unitId); if (u?.carriedBy) { delete u.carriedBy; u.pos = e.from; } };
+          steps.push({ dur: 450, caption: `${label(e.unitId)}: gets out of ${label(e.transportId)}`, frame: (t) => { out(); sl.frame(t); }, end: () => { out(); sl.end(); } });
+          break;
+        }
+        case 'passengerHit': {
+          let applied = false;
+          const hit = () => { if (applied) return; applied = true; const u = r.units.get(e.unitId); if (u) u.hp = Math.max(0, u.hp - e.damage); };
+          // The passenger has no counter: the number floats over its transport (or where it stood).
+          const at = () => (r.units.get(e.transportId) ? posOf(e.transportId) : r.units.get(e.unitId) ? hexCenter(r.units.get(e.unitId)!.pos) : null);
+          steps.push({
+            dur: 700, caption: `${label(e.unitId)}: hit inside ${label(e.transportId)}, damage ${e.damage}`,
+            frame: (t) => { hit(); const p = at(); r.fx = p ? floater(p, `−${e.damage} aboard`, 'fl-dmg', t, 14) : ''; },
+            end: () => { hit(); r.fx = ''; },
+          });
+          break;
+        }
+        case 'bailOut': {
+          const out = () => { const u = r.units.get(e.unitId); if (u?.carriedBy) { delete u.carriedBy; u.pos = e.at; seeAgain(); } };
+          steps.push({
+            dur: 600, caption: `${label(e.unitId)}: bails out of the destroyed ${label(e.transportId)}`,
+            frame: (t) => { out(); const p = shown(e.unitId) ? posOf(e.unitId) : null; r.fx = p ? floater(p, 'bailed out', 'fl-stop', t) : ''; },
+            end: () => { out(); r.fx = ''; },
+          });
+          break;
+        }
+        case 'transportFailed':
+          steps.push({
+            dur: 600, caption: `${label(e.unitId)}: ${label(e.transportId)}, ${TRANSPORT_FAIL_TEXT[e.reason]}`,
+            frame: (t) => { const u = r.units.get(e.unitId); const p = u && !u.carriedBy && shown(e.unitId) ? posOf(e.unitId) : r.units.get(e.transportId) ? posOf(e.transportId) : null; r.fx = p ? floater(p, 'no', 'fl-stop', t) : ''; },
+          });
+          break;
         case 'attackFailed':
           steps.push({
             dur: 700, caption: `${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}`,

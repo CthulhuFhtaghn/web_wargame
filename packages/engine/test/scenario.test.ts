@@ -68,7 +68,7 @@ describe('scenario files', () => {
     ]);
     expect(s.units[0].hp).toBe(10);
     expect(s.units[1].hp).toBe(3);
-    expect(s.units[2].stance).toEqual({ returnFire: 'heavy', retreatAt: 50 });
+    expect(s.units[2].stance).toEqual({ returnFire: 'heavy', retreatAt: 50, passengers: 'own' });
     expect(s.map.tiles['1,1']).toBe('hills');
     expect(s.rngState).toBe(3);
   });

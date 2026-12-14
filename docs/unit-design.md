@@ -4,7 +4,7 @@ Dec 3, 2026 · @Егор
 
 ## Overview and combat model
 
-Seven player battalions face three monster types; players get breadth and combined arms, monsters get few, blunt units that a simple AI can drive. All numbers below are a first balance pass, meant to be tuned in playtests.
+Eight player battalions face three monster types; players get breadth and combined arms, monsters get few, blunt units that a simple AI can drive. All numbers below are a first balance pass, meant to be tuned in playtests.
 
 **Unit stats.** Every unit has max health (HP), movement points (MP), a movement type (foot, wheeled or tracked), an armor type (soft or armored) with an armor value, defence, damage cap and vision range in hexes. Morale is not in the game for now.
 
@@ -40,6 +40,15 @@ Terrain cover: forest +30, hills +20, city +20 (vehicles −10 instead), swamp 0
 - Return fire: any targets / light armor only (armor below 50, soft included) / heavy armor only / never. Also governs the defender's first shots in an assault.
 - Retreat on losses: a slider from Off to 90% HP. A unit that took losses this turn and is at or below that share of its max HP falls back one hex, to the enterable neighbouring hex farthest from the enemy (ZOC ignored), after the fire phase and before assaulters advance.
 
+**Transport.** Motorized infantry is two units: the riflemen (Motorized Infantry, a foot battalion with the stats of an Infantry Battalion) and the vehicles that carry them (APC Battalion: light armor, machine guns). A Motorized Group is 2 Motorized Infantry in 2 APCs.
+- Transports have a capacity, passengers a size: a transport carries passengers whose sizes add up to its capacity. APC capacity 1; Infantry, Motorized Infantry, Anti-Tank and Mortar battalions have size 1. Vehicles and towed artillery can't ride.
+- Embark is a turn order of the passenger: board a friendly transport in its own hex or the next one (also next to where the transport's move order takes it this turn). Disembark is a passenger's order: get out into the transport's hex or a hex next to it (also around where it is going). Both happen at the end of the turn, after fire and retreats: first passengers get out, then units board. If the chosen hex is no longer next to the transport, the passenger gets out in the transport's hex; if there is no room, it stays aboard.
+- The transport can belong to another player of the same side. A transport's standing order decides who may board: only units of its own force (default) or any friendly unit.
+- Passengers move with the transport and take no stacking slot. They have no vision and no zone of control, can't shoot, can't be targeted, and the enemy doesn't see them. On the map a passenger has no counter of its own: a small token sits in the corner of its transport's counter, and the transport's panel lists who is aboard. A unit ordered to embark has an order, so it gets no defence bonus that turn.
+- Passengers suffer with their transport: when the transport loses a share of its max HP, each passenger loses half of that share of its own max HP (rounded, at least 1). Example: an APC (6 HP) loses 2 HP, so the battalion inside (10 HP) loses round(10 × 2/6 × 0.5) = 2.
+- If the transport is destroyed, its surviving passengers are put down in the transport's hex (a full-HP APC destroyed costs the battalion inside half its HP).
+- In a scenario file a unit marked `"aboard": true` starts inside a transport of its force in the same hex.
+
 **Stop on contact.** A move-order option: the unit halts before its next step once an enemy it did not see at the start of the turn is within its vision.
 
 **Assault.** An attack on an adjacent target can be declared as an assault (an extra option of the attack order). Units with melee weapons (Crawlers, Hermit Tank) always assault.
@@ -71,13 +80,15 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | Unit | HP | MP | Move type | Armor | Defence | Damage cap | Vision | Weapons | Special abilities |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Infantry Battalion | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2 | — |
-| Motorized Infantry | 9 | 3 | Wheeled | Soft | 15 | 1 | 1 | Rifles ×6; Machine guns ×3 | Can't Cross Rivers |
+| Motorized Infantry | 10 | 2 | Foot | Soft | 20 | 1 | 1 | Rifles ×8; Machine guns ×2 | Passenger (size 1): rides in an APC Battalion |
+| APC Battalion | 6 | 3 | Wheeled | Armored 30 | 10 | 6 | 1 | Machine guns ×2 | Transport (capacity 1); Can't Cross Rivers; Can't Use Assault |
 | Light Tanks | 8 | 4 | Tracked | Armored 40 | 15 | 8 | 2 | Light guns ×3; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
 | Medium Tanks | 8 | 3 | Tracked | Armored 60 | 10 | 8 | 1 | Main guns ×2; Coaxial MGs ×3 | Breakthrough; Can't Cross Rivers |
 | Recon Battalion | 6 | 5 | Wheeled | Soft | 25 | 1 | 5 | Carbines ×4; Armored-car MGs ×2 | Disengage; Can't Cross Rivers |
 | Anti-Tank Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | AT guns ×3 | Can't Use Assault |
 | Field Artillery | 6 | 2 | Wheeled (towed) | Soft | 10 | 1 | 1 | Howitzers ×3 | Indirect Fire; Deploy; No Return Fire; Can't Cross Rivers; Can't Use Assault |
 | Mortar Battalion | 6 | 2 | Foot | Soft | 15 | 1 | 1 | Mortars ×4 | Indirect Fire; Can't Use Assault |
+| Heavy Howitzer Battalion | 6 | 1 | Wheeled (towed) | Soft | 5 | 1 | 1 | Heavy howitzers (203 mm) ×3 | Indirect Fire; Area Fire; Deploy (2 turns); No Return Fire; Can't Cross Rivers; Can't Use Assault |
 
 ### Player weapon profiles
 
@@ -85,7 +96,7 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | --- | --- | --- | --- | --- | --- |
 | Rifles | 30 | 0 | 1 | 1 | Infantry, Motorized Infantry |
 | Carbines | 25 | 0 | 1 | 1 | Recon |
-| Machine guns | 40 | 10 | 1 | 1 | Infantry, Motorized Infantry |
+| Machine guns | 40 | 10 | 1 | 1 | Infantry, Motorized Infantry, APC Battalion |
 | Armored-car MGs | 35 | 10 | 1 | 1 | Recon |
 | Coaxial MGs | 35 | 10 | 1 | 1 | Light Tanks, Medium Tanks |
 | Light guns | 40 | 25 | 1 | 1 | Light Tanks |
@@ -93,6 +104,7 @@ Weapons are listed as name ×max count; their stats are in the weapon profiles b
 | AT guns | 45 | 55 | 3 | 2 | Anti-Tank |
 | Howitzers | 35 | 30 | 2 | 2–8 | Field Artillery |
 | Mortars | 30 | 10 | 1 | 2–4 | Mortar Battalion |
+| Heavy howitzers (203 mm) | 45 | 65 | 4 | 3–12 | Heavy Howitzer Battalion (Area Fire, scatter 10% + 4% per hex, max 60%) |
 
 ## Monster units
 
@@ -123,10 +135,20 @@ Only player units have special abilities. Passive abilities are always on; toggl
 | Breakthrough | Light tanks, Medium Tanks | Togglable | Move into a hex just vacated by a destroyed or retreating enemy, ignoring enemy zones of control for that move. |
 | Disengage | Recon Battalion | Passive | Ignores enemy zones of control when leaving an adjacent hex. |
 | Indirect Fire | Field Artillery, Mortar Battalion | Passive | Fires at any visible hex within weapon range; no line of sight needed. |
-| Deploy | Field Artillery | Passive | Cannot fire in a turn it has moved. |
-| No Return Fire | Field Artillery | Passive | A unit attacked by Field Artillery cannot fire back at it, and Field Artillery never fires back when it is attacked. |
-| Can't Cross Rivers | Motorized Infantry, Light Tanks, Medium Tanks, Recon Battalion, Field Artillery | Passive | Vehicles cross a river only by a bridge. |
-| Can't Use Assault | Anti-Tank Battalion, Field Artillery, Mortar Battalion | Passive | The unit attacks only by fire, never by assault. |
+| Deploy | Field Artillery, Heavy Howitzer Battalion | Passive | Cannot fire in a turn it has moved. Heavy Howitzers pack up when they move (or retreat) and must then stand still for 2 full turns before they can fire again. They start a battle deployed. |
+| Area Fire | Heavy Howitzer Battalion | Passive | Fires at a hex, not at a unit: any hex within weapon range, seen or in the fog of war. Each shell may scatter into a neighbouring hex (see Area Fire below). |
+| No Return Fire | Field Artillery, Heavy Howitzer Battalion | Passive | A unit attacked by this artillery cannot fire back at it, and the artillery never fires back when it is attacked. |
+| Can't Cross Rivers | APC Battalion, Light Tanks, Medium Tanks, Recon Battalion, Field Artillery, Heavy Howitzer Battalion | Passive | Vehicles cross a river only by a bridge. |
+| Can't Use Assault | Anti-Tank Battalion, Field Artillery, Mortar Battalion, APC Battalion, Heavy Howitzer Battalion | Passive | The unit attacks only by fire, never by assault. |
+
+## Area Fire (heavy artillery)
+
+Corps artillery shells a **hex**, not a unit. The order is given on any hex within weapon range (3–12 for the Heavy Howitzer), whether the side sees it or not, so it can fire into the fog of war.
+
+- **Scatter, per shell.** Every shell of the volley rolls separately. With the scatter chance it lands in a random neighbouring hex of the map instead of the aimed one. Scatter chance = min(max, base + per-hex × distance); for the 203 mm howitzer 10% + 4% per hex, at most 60% (22% at 3 hexes, 42% at 8, 58% at 12). The chance is shown when the battery is selected and a hex is hovered (on a phone: the first tap aims, the second fires), and on the order's target mark.
+- **What a shell hits.** A shell falls on one random unit in the hex where it lands, of **either side**: a scattered shell can hit friendly units next to the target. That unit then rolls hit and armor save as usual (hit chance with the normal range penalty, cover and defend bonus; damage cap applies). A shell on an empty hex does nothing. Passengers inside a transport are never hit directly: they suffer through their transport.
+- **What the player learns.** The firing side always sees where its shells fell. It learns what they hit only in hexes it saw during the fire phase. The side under fire sees the shells that hit its units.
+- Area Fire is resolved with the other fire, at the same time; nobody fires back at it.
 
 ## Balance notes
 
@@ -142,6 +164,7 @@ These are first-pass numbers; expected damage per turn below is the main thing t
 | Anti-Tank → Hermit Tank | 5.3 | 12 |
 | Medium Tanks → Hermit Tank | 2.3 | 12 |
 | Hermit Tank → Medium Tanks | 4.6 | 8 |
+| Heavy Howitzers → Hermit Tank, 8 hexes, open | 3.4 if no shell scatters, ≈ 2.0 with the 42% scatter | 12 |
 
 The Hermit Tank takes more than half of a Medium Tank battalion's HP in one turn, so players should meet it with AT guns and artillery rather than tanks.
 

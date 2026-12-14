@@ -1,14 +1,16 @@
 import {
   UNIT_TYPES, canCommand, takeForceError, validateScenario, currentWeapons, expectedDamage, hexDistance, hexKey, parseHexKey, pathTo,
   reachableHexes, stackLimit, unitType, MOVE_COST, BRIDGE_ASSAULT_PENALTY, RIVER_ASSAULT_PENALTY, RIVER_CROSSING_COST, STACK_LIMIT, TERRAIN_COVER, OVERLAY_COVER, ROAD_MOVE_COST, CITY_VEHICLE_COVER, CITY_INFANTRY_CLOSE_COMBAT_BONUS, validateOrder, weaponsInRange,
-  canAttack, hasAbility, visibleHexes, whyCantEmbark, whyCantDisembark, plannedPos, isTransport, canRide, passengersOf, freeCapacity, transportCapacity, neighbors, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
-  type BattleObjective, type PassengerMode, BUILTIN_SCENARIOS,
-  type ScenarioFile, type GameView, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
+  canAttack, hasAbility, visibleHexes, bombardError, scatterAt, areaFireRange, areaWeaponsInRange, scatterChance, packedTurns, expectedShellDamage,
+  whyCantEmbark, whyCantDisembark, plannedPos, isTransport, canRide, passengersOf, freeCapacity, transportCapacity, neighbors, type RoomPhase, hasLineOfFire, mustAssault, whyCantStep, stanceOf, HEAVY_ARMOR, describeObjective, heldCount, type Stance,
+  type BattleObjective, type PassengerMode, KEY_POINT_TYPES, capturedCount, visionOf, type GameMap, type KeyPoint, BUILTIN_SCENARIOS,
+  type ScenarioFile, type GameView, type Shell, type Hex, type Order, type Reachable, type ServerMessage, type SlotStatus, type TurnEvent, type TurnRecord, type Unit,
 } from '@wargame/engine';
 import { LocalLink, OFFLINE, ServerLink } from './net.ts';
 import { hexCenter, hexCorners, mapPixelSize } from './map/hexdraw.ts';
 import { counterSvg as drawCounter, forceTint as tintOf, hitAreasSvg, objectivesSvg, overlaysSvg, riversSvg, stackSvg, terrainSvg } from './map/render.ts';
 import { MapViewport } from './map/viewport.ts';
+import { CONTROL_TEXT, escapeHtml, keyPointEffectsHtml, keyPointPicture, keyPointsSvg } from './map/keyPoints.ts';
 
 /** The battle screen. Runs once per page (the map editor starts it for a test battle). */
 export function startBattle() {
@@ -27,9 +29,13 @@ export function startBattle() {
   let selectedId: string | null = null;
   /** A selected hex (terrain info); mutually exclusive with selectedId. */
   let selectedHex: string | null = null;
-  const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; sheetFollowSelection(); };
-  const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; sheetFollowSelection(); };
+  const selectUnit = (id: string | null) => { selectedId = id; selectedHex = null; aimKey = null; sheetFollowSelection(); };
+  const selectHex = (k: string | null) => { selectedHex = k; selectedId = null; aimKey = null; sheetFollowSelection(); };
   let hoverKey: string | null = null;
+  /** Key point whose panel is open over the map (by id). */
+  let openKeyPoint: string | null = null;
+  /** Touch: Area Fire aims with the first tap on a hex (shows the scatter chance), fires with a second tap or the Fire button. */
+  let aimKey: string | null = null;
   /** The player hid the victory/defeat banner. */
   let resultClosed = false;
   let historyLoaded = false;
@@ -150,6 +156,8 @@ export function startBattle() {
   /** Units standing in a hex (passengers ride inside their transport and are not on the map). */
   const unitsAt = (k: string) => view?.units.filter((u) => hexKey(u.pos) === k && !u.carriedBy) ?? [];
   const cargoOf = (t: Unit) => (view ? passengersOf(view.units, t) : []);
+  const keyPointIn = (k: string) => view?.map.keyPoints?.find((p) => hexKey(p.hex) === k);
+  const keyPointName = (id: string) => view?.map.keyPoints?.find((p) => p.id === id)?.name ?? 'key point';
   /** The unit drawn on top of a stack: the selected one if it is there, otherwise the last one. */
   const topUnitAt = (k: string) => { const here = unitsAt(k); return here.find((u) => u.id === selectedId) ?? here[here.length - 1]; };
   /** In the lobby only units of forces I hold are mine; in battle also those of forces whose player left. */
@@ -184,6 +192,31 @@ export function startBattle() {
   const assaultOnly = (u: Unit, t: Unit) => mustAssault(u) || weaponsInRange(u, hexDistance(u.pos, t.pos)).length === 0;
   /** Both fire and assault are possible: the order gets an "Assault" option. */
   const assaultOptional = (u: Unit, t: Unit) => hexDistance(u.pos, t.pos) === 1 && !assaultOnly(u, t) && !hasAbility(u, 'cantAssault');
+  /** Area Fire (heavy artillery): can the selected unit shell this hex now? Seen or not: the fog doesn't stop it. */
+  const canBombard = (u: Unit, k: string) => hasAbility(u, 'areaFire') && !bombardError(view!.map, u, parseHexKey(k));
+  const pct = (p: number) => `${Math.round(p * 100)}%`;
+  /** Scatter chance and the expected result of shelling a hex, for the hover / aim preview and the current order. */
+  function bombardForecast(u: Unit, k: string) {
+    const h = parseHexKey(k);
+    const d = hexDistance(u.pos, h);
+    const shells = areaWeaponsInRange(u, d).reduce((n, w) => n + w.count, 0);
+    const scatter = scatterAt(u, h) ?? 0;
+    const here = unitsAt(k);
+    const enemies = here.filter((t) => t.side !== u.side);
+    const dealt = enemies.reduce((sum, t) => sum + expectedShellDamage(view!.map, u, t, here.length, false), 0);
+    const friends = here.filter((t) => t.side === u.side).length;
+    const seen = view!.visible.includes(k);
+    return { d, shells, scatter, dealt, enemies: enemies.length, friends, seen };
+  }
+  const bombardLine = (u: Unit, k: string) => {
+    const f = bombardForecast(u, k);
+    return `<div>Range <b>${f.d}</b> · <b>${f.shells}</b> shell${f.shells === 1 ? '' : 's'} · scatter <b>${pct(f.scatter)}</b> per shell</div>` +
+      (!f.seen ? '<div class="muted">Hex not in sight: you will see where the shells fall, but not what they hit.</div>'
+        : f.enemies ? `<div>Expected on enemies here ≈ <b>${f.dealt.toFixed(1)}</b> <span class="muted">(before cover from defending)</span></div>`
+        : '<div class="muted">No enemy seen in this hex.</div>') +
+      (f.friends || neighbors(parseHexKey(k)).some((n) => unitsAt(hexKey(n)).some((x) => x.side === u.side))
+        ? '<div class="bad">Own units at or next to the target: scattered shells can hit them.</div>' : '');
+  };
   const attackOrder = (targetId: string, assault: boolean): Order => (assault ? { kind: 'attack', targetId, assault: true } : { kind: 'attack', targetId });
 
   /** Expected outcome of an attack, as a range: the low end if the target defends (no order), the high end if it does not. */
@@ -235,6 +268,7 @@ export function startBattle() {
     const reach = selMine ? reachFor(sel) : null;
     const unload = selMine && sel.carriedBy ? unloadHexes(sel) : null;
     const targets = new Set(selMine ? targetsFor(sel).map((t) => t.id) : []);
+    const area = selMine && hasAbility(sel, 'areaFire') && !packedTurns(sel) ? sel : null;
 
     let html = '<defs>' +
       '<marker id="arrow-move" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0d060"/></marker>' +
@@ -249,15 +283,19 @@ export function startBattle() {
       const hex = parseHexKey(k);
       if (!visible.has(k)) html += `<polygon class="fog" points="${hexCorners(hex)}"/>`;
       if (reach?.cost.has(k)) html += `<polygon class="reach" points="${hexCorners(hex)}"/>`;
+      if (area && canBombard(area, k)) html += `<polygon class="barrage-range" points="${hexCorners(hex)}"/>`;
       if (unload?.has(k)) html += `<polygon class="unload" points="${hexCorners(hex)}"/>`;
       if (k === selectedHex) html += `<polygon class="hex-selected" points="${hexCorners(hex)}"/>`;
     }
     html += objectivesSvg(view.victory);
+    const kpMap = replay ? replayKeyPoints(replay) : view.map;
+    html += keyPointsSvg(kpMap, 'tint');
 
     // Trails of last turn's movement
     if (!replay) for (const e of lastRecord()?.events ?? []) if (e.type === 'move') html += polyline([e.from, ...e.path], 'trail');
 
     // Existing orders of our side
+    const aimed = new Set<string>();
     for (const [id, order] of replay ? [] : Object.entries(view.orders)) {
       const u = unitById(id);
       if (!u) continue;
@@ -276,6 +314,24 @@ export function startBattle() {
         if (hexKey(from) !== hexKey(order.to)) html += polyline([from, order.to], 'order-transport', 'arrow-transport');
         else html += `<circle class="order-transport" cx="${hexCenter(from).x}" cy="${hexCenter(from).y}" r="27"/>`;
       }
+      if (order.kind === 'bombard') {
+        html += polyline([u.pos, order.hex], 'order-attack order-bombard', 'arrow-attack', true);
+        // Several batteries on one hex: one mark, with the worst scatter chance among them.
+        if (aimed.has(hexKey(order.hex))) continue;
+        aimed.add(hexKey(order.hex));
+        const worst = Math.max(...Object.entries(view.orders).flatMap(([oid, o]) => {
+          const ou = unitById(oid);
+          return o.kind === 'bombard' && ou && hexKey(o.hex) === hexKey(order.hex) ? [scatterAt(ou, o.hex) ?? 0] : [];
+        }));
+        html += aimMark(order.hex, worst, 'order');
+      }
+    }
+    // Area Fire aim under the cursor (or the first tap on touch): target mark, the hexes a shell may scatter to, the chance.
+    const aim = area && (aimKey ?? hoverKey);
+    if (area && aim && canBombard(area, aim)) {
+      const h = parseHexKey(aim);
+      html += polyline([area.pos, h], 'hover-path');
+      html += aimMark(h, scatterAt(area, h) ?? 0, 'aim');
     }
 
     // Path preview under the cursor
@@ -298,8 +354,20 @@ export function startBattle() {
 
     // Invisible hit areas on top for clicks/hover
     html += hitAreasSvg(view.map);
+    // Key point badges on top of everything: a click on one opens its panel.
+    html += keyPointsSvg(kpMap, 'badge', { interactive: true, selected: openKeyPoint });
 
     svg.innerHTML = html;
+  }
+
+  /** Area Fire target: a crosshair in the hex, its neighbours outlined (where scattered shells land), and the scatter chance. */
+  function aimMark(h: Hex, scatter: number, cls: 'aim' | 'order') {
+    const c = hexCenter(h);
+    let out = `<g class="aim-mark ${cls}">`;
+    for (const n of neighbors(h)) if (view!.map.tiles[hexKey(n)]) out += `<polygon class="scatter-hex" points="${hexCorners(n)}"/>`;
+    out += `<circle cx="${c.x}" cy="${c.y}" r="14"/><line x1="${c.x - 20}" y1="${c.y}" x2="${c.x + 20}" y2="${c.y}"/><line x1="${c.x}" y1="${c.y - 20}" x2="${c.x}" y2="${c.y + 20}"/>`;
+    out += `<text class="aim-label" x="${c.x}" y="${c.y - 24}">scatter ${pct(scatter)}</text></g>`;
+    return out;
   }
 
   function polyline(hexes: Hex[], cls: string, marker?: string, shorten = false) {
@@ -338,26 +406,99 @@ export function startBattle() {
     const rows = v.objectives.map((o) => {
       let progress = '';
       if (o.status === 'pending' && o.kind === 'hold') progress = ` <span class="muted">· held ${heldCount(o, view!.units)}/${o.count}</span>`;
+      if (o.status === 'pending' && o.kind === 'capture') progress = ` <span class="muted">· held ${capturedCount(o, view!.map)}/${o.count}</span>`;
       if (o.status === 'pending' && o.kind === 'destroyAll') {
         const seen = view!.units.filter((u) => u.side !== view!.side).length;
         progress = seen ? ` <span class="muted">· ${seen} in sight</span>` : '';
       }
-      return `<div class="obj-row obj-${o.status}"><span class="mark">${OBJ_MARK[o.status]}</span><span>${describeObjective(o, v.turnLimit)}${progress}</span></div>`;
+      return `<div class="obj-row obj-${o.status}"><span class="mark">${OBJ_MARK[o.status]}</span><span>${escapeHtml(describeObjective(o, v.turnLimit, view!.map))}${progress}</span></div>`;
     });
     const left = v.turnLimit !== undefined && view.status === 'orders'
       ? `<div class="muted obj-turns">Turn ${view.turn} of ${v.turnLimit}${view.turn === v.turnLimit ? ': last turn' : ''}</div>` : '';
     $('objectives').innerHTML = rows.join('') + left;
   }
 
+  // ---------- Key point panel: picture, name, effects and what to do with it ----------
+  const captureText = (e: Extract<TurnEvent, { type: 'capture' }>) =>
+    e.side === view!.side ? (e.from ? 'retaken from the enemy' : 'captured') : (e.from === view!.side ? 'lost to the enemy' : 'taken by the enemy');
+
+  const kpPanel = document.createElement('div');
+  kpPanel.id = 'kp-panel';
+  kpPanel.hidden = true;
+  $('map-wrap').appendChild(kpPanel);
+
+  function renderKeyPointPanel() {
+    const kp = openKeyPoint ? view?.map.keyPoints?.find((k) => k.id === openKeyPoint) : undefined;
+    kpPanel.hidden = !kp;
+    if (!kp || !view) return;
+    const type = KEY_POINT_TYPES[kp.kind];
+    const k = hexKey(kp.hex);
+    const control = (replay ? replay.kpControl.get(kp.id) : kp.control) ?? null;
+    const ours = control === view.side;
+    const here = unitsAt(k);
+    const hasEffects = Object.keys(type.effects).length > 0;
+    const enemySide = view.side === 'players' ? 'monsters' : 'players';
+    const how: string[] = [];
+    if (ours) how.push(`Yours. It stays yours until the ${enemySide} end a turn alone in this hex.`);
+    else how.push(`Capture it: end a turn with your battalions alone in this hex${control ? ' (no enemy left there)' : ''}.`);
+    if (hasEffects) how.push(view.side === 'players' ? 'Battalions standing here get the effects while you hold it.' : 'Monsters can take it to deny it, but get no bonus from it.');
+    const sel = selected();
+    let sendBtn = '';
+    if (sel && mine(sel) && canIssue() && !replay) {
+      if (hexKey(sel.pos) === k) how.push(`${label(sel.id)} is already here.`);
+      else if (reachFor(sel).cost.has(k)) sendBtn = `<button class="primary" data-kp-act="send">Send ${label(sel.id)} here</button>`;
+      else how.push(`${label(sel.id)} can't reach it this turn.`);
+    } else if (canIssue() && !replay) how.push('Select one of your battalions to send it here.');
+    const objNotes = objectiveNote(k);
+    kpPanel.innerHTML = `<div class="kp-pic">${keyPointPicture(kp)}<button class="kp-close" data-kp-act="close" title="Close">✕</button></div>
+      <div class="kp-body">
+        <h2>${escapeHtml(kp.name)}</h2>
+        <div class="muted">${type.name}</div>
+        <span class="kp-control kp-${control ?? 'neutral'}">${ours ? 'Yours' : CONTROL_TEXT[control ?? 'none']}</span>
+        <p class="kp-desc">${escapeHtml(kp.description ?? type.blurb)}</p>
+        ${objNotes ? `<h3>Objective</h3>${objNotes}` : ''}
+        <h3>Effects</h3><ul>${keyPointEffectsHtml(kp.kind)}</ul>
+        ${hasEffects ? '<div class="muted" style="font-size:12px;margin-top:3px">For player battalions in this hex, while the players hold it.</div>' : ''}
+        <h3>How to use it</h3><ul>${how.map((h) => `<li>${h}</li>`).join('')}</ul>
+        ${here.length ? '<h3>In this hex</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}
+        <div class="kp-actions">${sendBtn}<button data-kp-act="hex">Hex details</button></div>
+      </div>`;
+  }
+  kpPanel.addEventListener('click', (e) => {
+    const t = e.target as Element;
+    const row = t.closest<HTMLElement>('.unit-row');
+    if (row) { selectUnit(row.dataset.id!); return render(); }
+    const act = t.closest<HTMLElement>('[data-kp-act]')?.dataset.kpAct;
+    const kp = view?.map.keyPoints?.find((k) => k.id === openKeyPoint);
+    if (!act || !kp) return;
+    if (act === 'close') openKeyPoint = null;
+    if (act === 'hex') { selectHex(hexKey(kp.hex)); openKeyPoint = null; }
+    if (act === 'send') {
+      const sel = selected();
+      const path = sel ? pathTo(reachFor(sel), kp.hex) : null;
+      if (sel && path) return issue(sel, { kind: 'move', path });
+    }
+    render();
+  });
+
   // ---------- Map input ----------
   // Left click: give the selected unit an order if this hex allows one; otherwise select what is there
   // (cycling through a stack), or drop the selection on an empty hex. Right button drags the map.
   svg.addEventListener('click', (e) => {
+    const kpId = (e.target as Element).getAttribute('data-kp');
+    if (kpId && view && !vp.moved) { openKeyPoint = openKeyPoint === kpId ? null : kpId; return render(); }
     const k = (e.target as Element).getAttribute('data-hex');
     if (!view || !k || vp.moved || replay) return;
     const here = unitsAt(k);
     const sel = selected();
 
+    if (sel && mine(sel) && canIssue() && hasAbility(sel, 'areaFire') && canBombard(sel, k)) {
+      // Area Fire: mouse fires at once (the hover showed the scatter chance); touch aims first, a second tap fires.
+      if (isMobile && aimKey !== k) { aimKey = k; return render(); }
+      return issue(sel, { kind: 'bombard', hex: parseHexKey(k) });
+    }
+    if (sel && mine(sel) && canIssue() && hasAbility(sel, 'areaFire') && packedTurns(sel) && here.some((u) => u.side !== sel.side))
+      return toast(bombardError(view.map, sel, parseHexKey(k))!);
     if (sel && mine(sel) && canIssue() && sel.carriedBy) {
       // A passenger: a click on a highlighted hex unloads it there.
       if (unloadHexes(sel).has(k)) return issue(sel, { kind: 'disembark', to: parseHexKey(k) });
@@ -415,8 +556,10 @@ export function startBattle() {
   function openMenu(k: string, x: number, y: number) {
     if (!view) return;
     const here = unitsAt(k);
+    const kp = keyPointIn(k);
     const items = [
       `<button data-hex="${k}"><span class="mi-kind">Hex</span>${hexName(k)}</button>`,
+      ...(kp ? [`<button data-kp="${escapeHtml(kp.id)}"><span class="mi-kind">Key</span>${escapeHtml(kp.name)}</button>`] : []),
       ...here.map((u) => `<button data-unit="${u.id}" class="${u.side === view!.side ? 'own' : 'enemy'}"><span class="mi-kind">${u.side === view!.side ? 'Own' : 'Enemy'}</span>${label(u.id)} <span class="muted">${u.hp}/${unitType(u).hp}</span></button>`),
     ];
     menu.innerHTML = items.join('');
@@ -499,6 +642,7 @@ export function startBattle() {
     const b = (e.target as Element).closest('button');
     if (!b) return;
     if (b.dataset.unit) selectUnit(b.dataset.unit);
+    else if (b.dataset.kp) openKeyPoint = b.dataset.kp;
     else if (b.dataset.hex) selectHex(b.dataset.hex);
     closeMenu();
     render();
@@ -516,7 +660,7 @@ export function startBattle() {
   svg.addEventListener('mouseleave', () => { hoverKey = null; renderMap(); renderUnitPanel(); });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeMenu(); selectUnit(null); render(); }
+    if (e.key === 'Escape') { closeMenu(); openKeyPoint = null; selectUnit(null); render(); }
     const sel = selected();
     if (sel && mine(sel) && canIssue()) {
       if (e.key === 'Backspace' || e.key === 'Delete') issue(sel, null);
@@ -543,6 +687,13 @@ export function startBattle() {
       case 'transportFailed': return e.unitId === id ? `<span class="muted">${label(e.transportId)}: couldn't ${unitById(id)?.carriedBy ? 'get out' : 'board'}, ${TRANSPORT_FAIL_TEXT[e.reason]}</span>` : null;
       case 'retreat': return e.unitId === id ? '<span class="bad">retreated after losses</span>' : null;
       case 'attackFailed': return e.attackerId === id ? `<span class="muted">attack on ${label(e.targetId)} failed: ${FAIL_TEXT[e.reason]}</span>` : null;
+      case 'heal': return e.unitId === id ? `<span class="good">recovered ${e.amount} HP in ${escapeHtml(keyPointName(e.keyPointId))}</span>` : null;
+      case 'capture': return null;
+      case 'bombard': {
+        if (e.attackerId === id) return `<span class="good">shelled hex ${e.aim.q}, ${e.aim.r}: ${shellSummary(e.shells)}${e.damage ? `, dealt <b>${e.damage}</b>` : ''}</span>`;
+        const mineHit = e.shells.filter((s) => s.targetId === id);
+        return mineHit.length ? `<span class="bad">took <b>${mineHit.reduce((a, s) => a + s.damage, 0)}</b> damage from ${label(e.attackerId)} (${mineHit.length} shell${mineHit.length === 1 ? '' : 's'})</span>` : null;
+      }
       case 'attack':
         if (e.attackerId === id)
           return `<span class="good">${e.returnFire ? 'return fire at' : e.assault ? 'assaulted' : 'attacked'} ${label(e.targetId)}: dealt <b>${e.damage}</b></span> <span class="muted">(${e.hits}/${e.shots} hits${e.rerolled ? `, ${e.rerolled} rerolled` : ''}, ${e.saved} saved)</span>`;
@@ -550,6 +701,21 @@ export function startBattle() {
           return `<span class="bad">took <b>${e.damage}</b> damage from ${label(e.attackerId)}${e.returnFire ? ' (return fire)' : e.assault ? ' (assault)' : ''}</span>`;
         return null;
     }
+  }
+
+  /** "3 shells, 1 scattered, 2 hits, 1 saved by armor, 1 fell out of sight" (hits only where the result is known). */
+  function shellSummary(shells: Shell[]) {
+    const n = shells.length, sc = shells.filter((s) => s.scattered).length;
+    const known = shells.filter((s) => s.targetId);
+    const hits = known.filter((s) => s.hit).length, saved = known.filter((s) => s.saved).length;
+    const unseen = shells.filter((s) => !s.targetId && !s.seen).length;
+    const empty = shells.filter((s) => !s.targetId && s.seen).length;
+    const parts = [`${n} shell${n === 1 ? '' : 's'}`, `${sc} scattered`];
+    if (known.length) parts.push(`${hits} of ${known.length} hit`);
+    if (saved) parts.push(`${saved} saved by armor`);
+    if (empty) parts.push(`${empty} on empty ground`);
+    if (unseen) parts.push(`${unseen} fell out of sight`);
+    return parts.join(', ');
   }
 
   function unitHistoryHtml(id: string): string {
@@ -569,14 +735,17 @@ export function startBattle() {
   function orderText(o: Order | undefined): string {
     if (!o) return 'defend';
     if (o.kind === 'move') return `move ${o.path.length} hex${o.path.length === 1 ? '' : 'es'}`;
+    if (o.kind === 'bombard') return `shell hex ${o.hex.q}, ${o.hex.r}`;
     if (o.kind === 'embark') return `board: ${label(o.transportId)}`;
     if (o.kind === 'disembark') return 'unload';
     return `${o.assault ? 'assault' : 'attack'}: ${label(o.targetId)}`;
   }
 
   function objectiveNote(k: string) {
-    const here = view!.victory.objectives.filter((o) => (o.kind === 'hold' || o.kind === 'protect') && o.hexes.some((h) => hexKey(h) === k));
-    return here.map((o) => `<div class="obj-note obj-${o.kind}">⚑ ${describeObjective(o, view!.victory.turnLimit)}</div>`).join('');
+    const kp = keyPointIn(k);
+    const here = view!.victory.objectives.filter((o) =>
+      ((o.kind === 'hold' || o.kind === 'protect') && o.hexes.some((h) => hexKey(h) === k)) || (o.kind === 'capture' && !!kp && o.keyPoints.includes(kp.id)));
+    return here.map((o) => `<div class="obj-note obj-${o.kind === 'capture' ? 'hold' : o.kind}">⚑ ${escapeHtml(describeObjective(o, view!.victory.turnLimit, view!.map))}</div>`).join('');
   }
 
   function riverNote(k: string) {
@@ -618,6 +787,7 @@ export function startBattle() {
         <div class="stat"><b>${here.filter((u) => u.side === view!.side).length}</b><span>own units here</span></div>
       </div>
       ${riverNote(k)}
+      ${keyPointIn(k) ? `<div class="kp-note" data-act="open-kp">◆ Key point: <b>${escapeHtml(keyPointIn(k)!.name)}</b> (${KEY_POINT_TYPES[keyPointIn(k)!.kind].name}) · open</div>` : ''}
       ${objectiveNote(k)}
       ${terrainNotes(terrain, overlays)}
       <table class="weapons"><tr><th>Entry cost</th><th>foot</th><th>wheeled</th><th>tracked</th></tr>
@@ -625,9 +795,10 @@ export function startBattle() {
         ${overlays.includes('road') ? `<tr><td>along a road</td><td>${ROAD_MOVE_COST}</td><td>${ROAD_MOVE_COST}</td><td>${ROAD_MOVE_COST}</td></tr>` : ''}</table>
       ${here.length ? '<h3 style="margin-top:10px">Units</h3>' + here.map((u) => `<div class="unit-row" data-id="${u.id}"><span class="nm">${label(u.id)}</span><span class="muted">${u.hp}/${unitType(u).hp}</span></div>`).join('') : ''}`;
     el.querySelectorAll<HTMLElement>('.unit-row').forEach((row) => row.addEventListener('click', () => { selectUnit(row.dataset.id!); render(); }));
+    el.querySelector('[data-act=open-kp]')?.addEventListener('click', () => { openKeyPoint = keyPointIn(k)?.id ?? null; render(); });
   }
 
-  const ABILITY_NAME: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault" };
+  const ABILITY_NAME: Record<string, string> = { breakthrough: 'Breakthrough', disengage: 'Disengage', indirectFire: 'Indirect Fire', deploy: 'Deploy', noReturnFire: 'No Return Fire', cantCrossRivers: "Can't Cross Rivers", cantAssault: "Can't Use Assault", areaFire: 'Area Fire' };
 
   /** HP, stats, weapons and abilities of a unit (Selected panel and the lobby). */
   function unitStatsHtml(u: Unit) {
@@ -641,12 +812,27 @@ export function startBattle() {
         <div class="stat"><b>${t.armor || '—'}</b><span>armor</span></div>
         <div class="stat"><b>${t.defence}</b><span>defence</span></div>
         <div class="stat"><b>${t.damageCap}</b><span>damage cap</span></div>
-        <div class="stat"><b>${t.vision}</b><span>vision</span></div>
+        <div class="stat"><b>${visionOf(view!.map, u)}</b><span>vision${visionOf(view!.map, u) > t.vision ? ' (key point)' : ''}</span></div>
         ${isTransport(u) ? `<div class="stat"><b>${transportCapacity(u) - freeCapacity(view!.units, u)}/${transportCapacity(u)}</b><span>passengers</span></div>` : ''}
         <div class="stat"><b>${hexName(hexKey(u.pos))} ${unitsAt(hexKey(u.pos)).filter((x) => x.side === u.side).length}/${stackLimit(view!.map, u.pos)}</b><span>terrain · units in hex</span></div>
       </div>
       <table class="weapons"><tr><th>Weapon</th><th>qty</th><th>range</th><th>acc.</th><th>pen.</th><th>dmg</th></tr>${weapons}</table>
-      ${t.abilities.map((a) => `<span class="abil">${ABILITY_NAME[a]}</span>`).join('')}`;
+      ${t.abilities.map((a) => `<span class="abil">${ABILITY_NAME[a]}${a === 'deploy' && t.deployTurns ? ` (${t.deployTurns} turns)` : ''}</span>`).join('')}
+      ${areaFireHtml(u)}`;
+  }
+
+  /** Area Fire units: range, scatter chance by distance, deploy state. */
+  function areaFireHtml(u: Unit) {
+    const r = areaFireRange(u);
+    if (!r) return '';
+    const sc = currentWeapons(u).find((w) => w.weapon.scatter)!.weapon.scatter!;
+    const at = (d: number) => `${d}: <b>${pct(scatterChance(sc, d))}</b>`;
+    const mid = Math.round((r.min + r.max) / 2);
+    const packed = packedTurns(u);
+    const t = unitType(u);
+    return `<div class="area-info"><div><b>Area Fire</b> at a hex ${r.min}–${r.max} away, seen or not. Each shell may scatter into a neighbouring hex.</div>
+      <div class="muted">Scatter by range: ${[r.min, mid, r.max].map(at).join(' · ')}</div>
+      ${t.deployTurns ? `<div class="${packed ? 'bad' : 'good'}">${packed ? `Deploying: can fire in ${packed} turn${packed === 1 ? '' : 's'} if it stands still` : `Deployed. Moving packs it up for ${t.deployTurns} turns.`}</div>` : ''}</div>`;
   }
 
   function renderUnitPanel() {
@@ -677,6 +863,7 @@ export function startBattle() {
         if (mine(u) && canIssue() && assaultOptional(u, tgt))
           html += `<div class="order-opt"><label><input type="checkbox" data-act="assault" ${o.assault ? 'checked' : ''}> Assault</label><button class="help" data-act="assault-help" title="What does an assault do?">?</button></div>`;
       }
+      if (o?.kind === 'bombard') html += `<div class="order-sum">${bombardLine(u, hexKey(o.hex))}</div>`;
       html += transportHtml(u, o);
       if (o?.kind === 'move' && mine(u) && canIssue())
         html += `<div class="order-opt"><label><input type="checkbox" data-act="contact" ${o.stopOnContact ? 'checked' : ''}> Stop on contact</label><button class="help" data-help="contact" title="What is this?">?</button></div>`;
@@ -693,7 +880,12 @@ export function startBattle() {
         ${isTransport(u) ? `<div class="st-row"><span>Passengers</span><select data-act="passengers" ${dis}>${(Object.keys(PASSENGER_LABEL) as PassengerMode[])
           .map((m) => `<option value="${m}" ${st.passengers === m ? 'selected' : ''}>${PASSENGER_LABEL[m]}</option>`).join('')}</select><button class="help" data-help="passengers" title="What is this?">?</button></div>` : ''}
       </div>`;
-      if (mine(u)) {
+      const aimAt = aimKey ?? hoverKey;
+      if (mine(u) && canIssue() && hasAbility(u, 'areaFire') && aimAt && aimAt !== hexKey(u.pos)) {
+        const err = bombardError(view.map, u, parseHexKey(aimAt));
+        html += err ? `<div class="preview">${err}</div>`
+          : `<div class="preview"><div class="muted">Shell this hex${aimKey ? '' : ' (click to order)'}:</div>${bombardLine(u, aimAt)}${aimKey ? '<button class="primary" data-act="fire">Fire</button> <span class="muted">or tap the hex again</span>' : ''}</div>`;
+      } else if (mine(u)) {
         // Attack preview when hovering an enemy: expected damage both ways (target defending – not defending).
         const hovered = hoverKey ? topUnitAt(hoverKey) : undefined;
         if (hovered && hovered.side !== u.side) {
@@ -713,6 +905,7 @@ export function startBattle() {
     html += unitHistoryHtml(u.id);
     el.innerHTML = html;
     el.querySelector('[data-act=clear]')?.addEventListener('click', () => issue(u, null));
+    el.querySelector('[data-act=fire]')?.addEventListener('click', () => { if (aimKey) issue(u, { kind: 'bombard', hex: parseHexKey(aimKey) }); });
     el.querySelector<HTMLElement>('[data-act=assault-help]')?.addEventListener('click', (ev) => {
       const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
       openInfo(ASSAULT_HELP, r.left, r.bottom + 6);
@@ -790,6 +983,7 @@ export function startBattle() {
           case 'move': return `<div>${label(e.unitId)}: moved ${e.path.length} hex${e.path.length === 1 ? '' : 'es'}</div>`;
           case 'moveBlocked': return `<div class="muted">${label(e.unitId)}: stopped, ${BLOCK_TEXT[e.reason]}</div>`;
           case 'attack': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} ${e.assault ? 'assaults' : '→'} ${label(e.targetId)}${e.returnFire ? ' (return fire)' : ''}: ${e.shots} shots, ${e.hits} hits${e.rerolled ? ` (${e.rerolled} misses rerolled)` : ''}, ${e.saved} saved by armor, damage <b>${e.damage}</b></div>`;
+          case 'bombard': return `<div class="${ownSide(e.attackerId) ? 'good' : 'bad'}">${label(e.attackerId)} shells hex ${e.aim.q}, ${e.aim.r}: ${shellSummary(e.shells)}, damage <b>${e.damage}</b></div>`;
           case 'advance': return `<div>${label(e.unitId)}: advanced into the captured hex</div>`;
           case 'embark': return `<div>${label(e.unitId)}: boarded ${label(e.transportId)}</div>`;
           case 'disembark': return `<div>${label(e.unitId)}: got out of ${label(e.transportId)}</div>`;
@@ -799,6 +993,8 @@ export function startBattle() {
           case 'retreat': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}">${label(e.unitId)}: retreated after losses</div>`;
           case 'attackFailed': return `<div class="muted">${label(e.attackerId)}: attack failed, ${FAIL_TEXT[e.reason]}</div>`;
           case 'destroyed': return `<div class="${ownSide(e.unitId) ? 'bad' : 'good'}"><b>${label(e.unitId)}: destroyed</b></div>`;
+          case 'heal': return `<div class="good">${label(e.unitId)}: recovered ${e.amount} HP in ${escapeHtml(keyPointName(e.keyPointId))}</div>`;
+          case 'capture': return `<div class="${e.side === view!.side ? 'good' : 'bad'}"><b>${escapeHtml(keyPointName(e.keyPointId))}</b> ${captureText(e)}</div>`;
         }
       })
       .join('');
@@ -828,8 +1024,8 @@ export function startBattle() {
     $('hint').textContent = phase === 'lobby'
       ? `Map preview (${free} force${free === 1 ? '' : 's'} still free). ${isMobile ? 'Tap' : 'Click'} a battalion to see it.`
       : isMobile
-      ? (!myForces.length ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? 'Tap a hex to move, an enemy to attack. Long press: hex menu' : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
-      : !myForces.length ? 'You hold no force: you are a spectator. Take a free force in the top bar if a player has left.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
+      ? (!myForces.length ? 'Spectator' : myReady() ? 'Orders sent. Waiting for others.' : sel && mine(sel) ? (hasAbility(sel, 'areaFire') ? 'Tap a hex in range to aim, tap again to fire. Long press: hex menu' : 'Tap a hex to move, an enemy to attack. Long press: hex menu') : 'Tap: select. Long press: hex menu. Drag: pan, pinch: zoom')
+      : !myForces.length ? 'You hold no force: you are a spectator. Take a free force in the top bar if a player has left.' : myReady() ? 'Orders sent. The turn runs when everyone is ready.' : sel && mine(sel) && hasAbility(sel, 'areaFire') ? 'Left click a hex in the shaded range to shell it (fog too), an adjacent hex to move; no order = defend. Del cancels, Esc deselects' : sel && mine(sel) ? 'Left click a hex to move, an enemy to attack; no order = defend. Del cancels the order, Esc deselects. Right click: hex menu, right drag: pan, wheel: zoom' : 'Left click: select. Right click: hex menu, right drag: pan, wheel: zoom';
     const ov = $('overlay');
     // The result is a small banner, not a modal: the battlefield stays visible and can still be inspected.
     if (view.status === 'orders') resultClosed = false;
@@ -867,7 +1063,7 @@ export function startBattle() {
     const taken = slots.filter((s) => s.player).length;
     const limitText = forceLimit === null ? 'You may take as many forces as you like.' : `You may hold up to ${forceLimit} force${forceLimit === 1 ? '' : 's'} (${myForces.length}/${forceLimit}).`;
     const freeToTake = slots.filter((s) => !s.player && canTake(s.id));
-    const goals = view.victory.objectives.map((o) => `<li>${describeObjective(o, view!.victory.turnLimit)}</li>`).join('');
+    const goals = view.victory.objectives.map((o) => `<li>${escapeHtml(describeObjective(o, view!.victory.turnLimit, view!.map))}</li>`).join('');
     const inspected = lobbyUnit ? unitById(lobbyUnit) : undefined;
     const card = (s: SlotStatus) => {
       const me = myForces.includes(s.id);
@@ -996,6 +1192,8 @@ export function startBattle() {
     entering: Map<string, { to: Hex; t: number }>;
     /** Extra SVG drawn on top of units for the current frame (lines, damage numbers). */
     fx: string;
+    /** Who holds each key point at this moment of the replay (they change hands at the end of the turn). */
+    kpControl: Map<string, KeyPoint['control']>;
     raf: number;
   }
   interface Step { dur: number; caption: string; frame?: (t: number) => void; end?: () => void }
@@ -1073,7 +1271,10 @@ export function startBattle() {
   function startReplay(rec: TurnRecord) {
     stopReplay();
     const units = new Map(rec.start.map((u) => [u.id, structuredClone(u)]));
-    const r: Replay = { units, at: new Map(), opacity: new Map(), visible: replayVision(units), entering: new Map(), fx: '', raf: 0 };
+    const kpControl = new Map((view!.map.keyPoints ?? []).map((k) => [k.id, k.control]));
+    // Roll the key points back to how they stood before this turn's captures.
+    for (const e of [...rec.events].reverse()) if (e.type === 'capture') kpControl.set(e.keyPointId, e.from);
+    const r: Replay = { units, at: new Map(), opacity: new Map(), visible: replayVision(units), entering: new Map(), fx: '', raf: 0, kpControl };
     const seeAgain = () => { r.visible = replayVision(r.units); };
     /** Slide a unit between two hexes; on arrival it stands in the new hex and our vision is recomputed. */
     const slide = (id: string, from: Hex, to: Hex) => ({
@@ -1147,6 +1348,51 @@ export function startBattle() {
           });
           break;
         }
+        case 'bombard': {
+          // Shells fly one after another from the guns to where each fell; scattered ones veer off to a neighbouring hex.
+          const own = knownUnits.get(e.attackerId)?.side === view?.side;
+          const applied = new Set<number>();
+          const land = (i: number) => {
+            if (applied.has(i)) return;
+            applied.add(i);
+            const s = e.shells[i];
+            const u = s.targetId ? r.units.get(s.targetId) : undefined;
+            if (u) u.hp = Math.max(0, u.hp - s.damage);
+          };
+          const n = e.shells.length;
+          const FLIGHT = 0.5;
+          steps.push({
+            dur: 900 + 350 * n,
+            caption: `${label(e.attackerId)} shells hex ${e.aim.q}, ${e.aim.r}: ${shellSummary(e.shells)}, damage ${e.damage}`,
+            frame: (t) => {
+              const a = posOf(e.attackerId) ?? hexCenter(e.aim);
+              const aimC = hexCenter(e.aim);
+              let fx = `<g class="aim-mark replay"><circle cx="${aimC.x}" cy="${aimC.y}" r="14"/></g>`;
+              e.shells.forEach((s, i) => {
+                const start = (i / n) * (1 - FLIGHT);
+                const k = (t - start) / FLIGHT;
+                if (k <= 0) return;
+                const b = hexCenter(s.at);
+                if (k < 0.55) {
+                  // Arc: rises toward the aimed hex, the scattered shell bends to where it really lands.
+                  const kk = k / 0.55;
+                  const p = lerp(a, lerp(aimC, b, kk * kk), kk);
+                  fx += `<circle class="shell" cx="${p.x}" cy="${(p.y - Math.sin(Math.PI * kk) * 40).toFixed(1)}" r="4"/>`;
+                  return;
+                }
+                land(i);
+                const tt = Math.min(1, (k - 0.55) / 0.45);
+                fx += `<circle class="burst ${s.scattered ? 'scattered' : ''}" cx="${b.x}" cy="${b.y}" r="${(8 + 22 * tt).toFixed(1)}" opacity="${(1 - tt).toFixed(2)}"/>`;
+                const text = s.targetId ? (s.damage > 0 ? `−${s.damage}` : s.hit ? 'saved' : 'miss') : s.scattered ? 'scatter' : '';
+                if (text) fx += floater(b, text, s.damage > 0 ? 'fl-dmg' : 'fl-miss', tt, -14 * (i % 2));
+              });
+              if (t > 0.6 && e.damage > 0 && own && shown(e.attackerId)) fx += floater(a, `dealt ${e.damage}`, 'fl-dealt', (t - 0.6) / 0.4, -4);
+              r.fx = fx;
+            },
+            end: () => { e.shells.forEach((_, i) => land(i)); r.fx = ''; },
+          });
+          break;
+        }
         case 'embark': {
           const sl = slide(e.unitId, e.from, e.to);
           steps.push({
@@ -1194,6 +1440,22 @@ export function startBattle() {
             frame: (t) => { const p = shown(e.attackerId) ? posOf(e.attackerId) : null; r.fx = p ? floater(p, 'no target', 'fl-stop', t) : ''; },
           });
           break;
+        case 'capture': {
+          const kp = view!.map.keyPoints?.find((k) => k.id === e.keyPointId);
+          steps.push({
+            dur: 900, caption: `${keyPointName(e.keyPointId)} ${captureText(e)}`,
+            frame: (t) => { if (t >= 0.3) r.kpControl.set(e.keyPointId, e.side); r.fx = kp ? floater(hexCenter(kp.hex), e.side === view!.side ? 'captured' : 'lost', e.side === view!.side ? 'fl-dealt' : 'fl-dmg', t) : ''; },
+            end: () => { r.kpControl.set(e.keyPointId, e.side); r.fx = ''; },
+          });
+          break;
+        }
+        case 'heal':
+          steps.push({
+            dur: 700, caption: `${label(e.unitId)}: recovers ${e.amount} HP in ${keyPointName(e.keyPointId)}`,
+            frame: (t) => { const p = shown(e.unitId) ? posOf(e.unitId) : null; r.fx = p ? floater(p, `+${e.amount} HP`, 'fl-dealt', t) : ''; },
+            end: () => { const u = r.units.get(e.unitId); if (u) u.hp += e.amount; r.fx = ''; },
+          });
+          break;
         case 'destroyed':
           steps.push({
             dur: 900, caption: `${label(e.unitId)}: destroyed`,
@@ -1231,6 +1493,11 @@ export function startBattle() {
     r.raf = requestAnimationFrame(tick);
   }
 
+  /** The map's key points with the control they have at this moment of the replay. */
+  function replayKeyPoints(r: Replay): Pick<GameMap, 'keyPoints'> {
+    return { keyPoints: view!.map.keyPoints?.map((k) => ({ ...k, control: r.kpControl.has(k.id) ? r.kpControl.get(k.id)! : k.control })) };
+  }
+
   function stopReplay() {
     if (!replay) return;
     cancelAnimationFrame(replay.raf);
@@ -1245,6 +1512,7 @@ export function startBattle() {
   function render() {
     renderTopbar();
     renderMap();
+    renderKeyPointPanel();
     renderUnitPanel();
     renderObjectives();
     renderUnitList();

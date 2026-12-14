@@ -1,11 +1,14 @@
 import type { Hex } from './hex.ts';
 import type { Overlay, Side, Terrain } from './data.ts';
+import type { KeyPointKind } from './keyPoints.ts';
 
 export type Order =
   /** path excludes the start hex. stopOnContact: halt as soon as a new enemy comes into this unit's sight. */
   | { kind: 'move'; path: Hex[]; stopOnContact?: boolean }
   /** assault: close combat on an adjacent hex; the attacker advances into it if it is cleared. */
   | { kind: 'attack'; targetId: string; assault?: boolean }
+  /** Area Fire (heavy artillery): shell a hex, seen or not. Each shell may scatter into a neighbouring hex. */
+  | { kind: 'bombard'; hex: Hex }
   /** Board a transport in the same or an adjacent hex at the end of the turn (see transport.ts). */
   | { kind: 'embark'; transportId: string }
   /** A passenger leaves its transport at the end of the turn, into `to`: the transport's hex or one next to it. */
@@ -22,6 +25,8 @@ export interface Unit {
   hp: number;
   /** Standing orders, kept from turn to turn (not part of the turn order). Hidden from the enemy. */
   stance?: Stance;
+  /** Deploy: turns this unit still has to stand still before it can fire (absent or 0 = deployed). */
+  packed?: number;
   /**
    * Id of the transport this unit rides in. A passenger stands in its transport's hex, moves with it, takes no
    * stacking slot, can't see or shoot, can't be targeted (it suffers when the transport is hit), and the enemy doesn't see it.
@@ -51,6 +56,22 @@ export interface GameMap {
   bridges: string[];
   /** Overlays (roads, fortifications, villages) by hexKey; hexes without any are left out. */
   overlays: Record<string, Overlay[]>;
+  /** Key points (special buildings, mission sites), at most one per hex. See keyPoints.ts. */
+  keyPoints?: KeyPoint[];
+}
+
+/** A key point during a battle (axial hex). Its control changes as sides capture it. */
+export interface KeyPoint {
+  id: string;
+  kind: KeyPointKind;
+  name: string;
+  hex: Hex;
+  /** Shown in the key point panel instead of the kind's default text. */
+  description?: string;
+  /** Picture for the panel: a data:image URL (PNG, JPEG, WebP or GIF). Without it the kind's drawing is shown. */
+  image?: string;
+  /** Who holds it now (null = nobody yet). */
+  control: Side | null;
 }
 
 export interface PlayerSlot {
@@ -66,6 +87,8 @@ export type BattleObjective = { name?: string; status: ObjectiveStatus } & (
   | { kind: 'hold'; hexes: Hex[]; count: number; atEnd: boolean }
   | { kind: 'protect'; hexes: Hex[] }
   | { kind: 'survive'; minUnits?: number; minHpPercent?: number }
+  /** The players control key points (all of them, or `count`) by their ids. */
+  | { kind: 'capture'; keyPoints: string[]; count: number; atEnd: boolean }
 );
 
 export interface BattleVictory {
@@ -101,6 +124,11 @@ export type TurnEvent =
   | { type: 'retreat'; unitId: string; from: Hex; to: Hex }
   | { type: 'attackFailed'; attackerId: string; targetId: string; reason: 'outOfRange' | 'notVisible' | 'noLineOfSight' | 'targetGone' }
   | { type: 'destroyed'; unitId: string }
+  /** A key point changed hands at the end of the turn. */
+  | { type: 'capture'; keyPointId: string; side: Side; from: Side | null }
+  /** A unit got HP back in a key point that heals (field hospital). */
+  | { type: 'heal'; unitId: string; amount: number; keyPointId: string }
+  | { type: 'bombard'; attackerId: string; aim: Hex; shells: Shell[]; damage: number }
   | { type: 'embark'; unitId: string; transportId: string; from: Hex; to: Hex }
   | { type: 'disembark'; unitId: string; transportId: string; from: Hex; to: Hex }
   /** The transport took damage: its passenger suffers part of it (data.ts PASSENGER_DAMAGE_SHARE). */
@@ -109,6 +137,21 @@ export type TurnEvent =
   | { type: 'bailOut'; unitId: string; transportId: string; at: Hex }
   | { type: 'transportFailed'; unitId: string; transportId: string; reason: TransportFailReason };
 export type TransportFailReason = 'tooFar' | 'full' | 'notAllowed' | 'transportGone' | 'blocked';
+
+/**
+ * One shell of an Area Fire volley. `at`: where it landed (the aimed hex, or a neighbour if it scattered).
+ * targetId: the unit in that hex it fell on (any side: scattered shells can hit friends), with the hit roll.
+ * seen: the firing side saw that hex during the fire phase (otherwise its player only learns where the shell fell).
+ */
+export interface Shell {
+  at: Hex;
+  scattered: boolean;
+  targetId?: string;
+  hit?: boolean;
+  saved?: boolean;
+  damage: number;
+  seen?: boolean;
+}
 
 /** What one player is allowed to see. */
 export interface GameView {

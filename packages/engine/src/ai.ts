@@ -16,7 +16,7 @@ export const planMonsterOrders = (state: GameState): Record<string, Order> => {
   const orders: Record<string, Order> = {};
   const monsters = state.units.filter((u) => u.side === 'monsters' && u.hp > 0);
   const seen = visibleHexes(state.map, state.units, 'monsters');
-  const targets = state.units.filter((u) => u.side === 'players' && u.hp > 0 && seen.has(hexKey(u.pos)));
+  const targets = state.units.filter((u) => u.side === 'players' && u.hp > 0 && !u.carriedBy && seen.has(hexKey(u.pos)));
   // Movement plans may only use what the monsters know: their own units and the players they see.
   const known = state.units.filter((u) => u.side === 'monsters' || targets.includes(u));
   const claimed = new Set<string>();

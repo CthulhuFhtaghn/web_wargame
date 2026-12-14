@@ -153,7 +153,7 @@ describe('scenario files', () => {
       objectives: [
         { kind: 'hold', name: 'Lake', hexes: [[2, 1], [5, 5]], count: 3, atEnd: true },
         { kind: 'survive' },
-        { kind: 'capture' } as never,
+        { kind: 'conquer' } as never,
       ],
     };
     expect(errorsOf(bad)).toEqual([
@@ -162,7 +162,7 @@ describe('scenario files', () => {
       'Objective "Lake": count must be from 1 to the number of hexes',
       'Objective "Lake": "hold until the end" needs a turn limit',
       'Objective 2: "survive" needs a turn limit',
-      'Objective 3: unknown kind "capture"',
+      'Objective 3: unknown kind "conquer"',
     ]);
   });
 });

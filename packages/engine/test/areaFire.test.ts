@@ -127,3 +127,18 @@ describe('Heavy Howitzer: Deploy (2 turns)', () => {
     expect(r.ok).toBe(false);
   });
 });
+
+describe('Area Fire and transports', () => {
+  it('never picks a passenger as a shell target: it suffers through its transport', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const s = openBattle([
+        unit('hh', 'heavyHowitzer', 'players', at(1, 5), 6),
+        unit('apc', 'apc', 'monsters', at(6, 5), 6),
+        { ...unit('inf', 'motorized', 'monsters', at(6, 5), 10), carriedBy: 'apc' },
+      ], seed);
+      s.orders = { hh: { kind: 'bombard', hex: at(6, 5) } };
+      const { events } = resolveTurn(s);
+      for (const b of bombards(events)) expect(b.shells.every((sh) => sh.targetId !== 'inf')).toBe(true);
+    }
+  });
+});

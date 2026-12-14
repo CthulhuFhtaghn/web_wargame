@@ -15,4 +15,5 @@ export * from './protocol.ts';
 export * from './scenarioEdit.ts';
 export * from './forceTemplates.ts';
 export * from './lobby.ts';
+export * from './spawnZones.ts';
 export * from './keyPoints.ts';

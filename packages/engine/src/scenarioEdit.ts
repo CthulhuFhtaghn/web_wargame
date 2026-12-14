@@ -2,6 +2,7 @@
 // (the editor keeps undo snapshots) and return what happened, or an error text to show.
 import { OVERLAYS, STACK_LIMIT, UNIT_TYPES, type Overlay, type Terrain } from './data.ts';
 import { forceTemplate } from './forceTemplates.ts';
+import { MAX_GROUP_COUNT } from './spawnZones.ts';
 import { hexKey, neighbors } from './hex.ts';
 import {
   SCENARIO_FORMAT, SCENARIO_VERSION, TERRAIN_CHAR, TERRAIN_CHARS, cellToHex, edgeRefToKey, hexToCell,
@@ -40,6 +41,7 @@ export const paintTerrain = (s: ScenarioFile, c: Cell, t: Terrain): boolean => {
     for (const o of OVERLAYS) setOverlay(s, c, o, false);
     removeKeyPoint(s, c);
   }
+  if (STACK_LIMIT[t] === 0) for (const z of s.spawnZones ?? []) z.hexes = z.hexes.filter((x) => !sameCell(x, c));
   return true;
 };
 
@@ -333,6 +335,75 @@ export const placeTemplate = (
   return { error: `No room for ${tpl.name} here: it needs ${tpl.units.length} places near this hex` };
 };
 
+// ---------- Random monster groups and spawn zones ----------
+
+const freeId = (taken: { id: string }[], prefix: string) => {
+  let n = taken.length + 1;
+  while (taken.some((x) => x.id === `${prefix}${n}`)) n++;
+  return n;
+};
+
+/** A new empty monster group. Returns its id. */
+export const addMonsterGroup = (s: ScenarioFile): string => {
+  const list = (s.monsterGroups ??= []);
+  const n = freeId(list, 'group');
+  list.push({ id: `group${n}`, name: `Group ${n}`, units: [] });
+  return `group${n}`;
+};
+
+export const removeMonsterGroup = (s: ScenarioFile, id: string) => {
+  s.monsterGroups = (s.monsterGroups ?? []).filter((g) => g.id !== id);
+  if (!s.monsterGroups.length) delete s.monsterGroups;
+};
+
+/** Set how many units of a monster type the group has (0 takes the type out). Error text or null. */
+export const setGroupUnits = (s: ScenarioFile, id: string, type: string, count: number): string | null => {
+  const g = s.monsterGroups?.find((x) => x.id === id);
+  if (!g) return 'Unknown group';
+  if (UNIT_TYPES[type]?.side !== 'monsters') return 'Only monsters can be in a monster group';
+  const n = Math.max(0, Math.min(MAX_GROUP_COUNT, Math.round(count) || 0));
+  const u = g.units.find((x) => x.type === type);
+  if (!n) g.units = g.units.filter((x) => x.type !== type);
+  else if (u) u.count = n;
+  else g.units.push({ type, count: n });
+  return null;
+};
+
+/** A new empty spawn zone. Returns its id. */
+export const addSpawnZone = (s: ScenarioFile): string => {
+  const list = (s.spawnZones ??= []);
+  const n = freeId(list, 'zone');
+  list.push({ id: `zone${n}`, name: `Zone ${n}`, hexes: [] });
+  return `zone${n}`;
+};
+
+export const removeSpawnZone = (s: ScenarioFile, id: string) => {
+  s.spawnZones = (s.spawnZones ?? []).filter((z) => z.id !== id);
+  if (!s.spawnZones.length) delete s.spawnZones;
+};
+
+/** The zone a hex belongs to, if any. */
+export const zoneAt = (s: ScenarioFile, c: Cell) => s.spawnZones?.find((z) => z.hexes.some((h) => sameCell(h, c)));
+
+/**
+ * Put a hex into a zone (taking it out of any other zone) or take it out. Error text or null
+ * (also when nothing changed).
+ */
+export const setZoneHex = (s: ScenarioFile, id: string, c: Cell, on: boolean): string | null => {
+  const zone = s.spawnZones?.find((z) => z.id === id);
+  if (!zone) return 'Unknown zone';
+  if (!cellOnMap(s, c)) return 'Off the map';
+  const has = zone.hexes.some((h) => sameCell(h, c));
+  if (has === on) return null;
+  if (on) {
+    const t = terrainOf(s, c);
+    if (STACK_LIMIT[t] === 0) return `No spawn zone on ${t}`;
+    for (const z of s.spawnZones!) z.hexes = z.hexes.filter((h) => !sameCell(h, c));
+    zone.hexes.push([c[0], c[1]]);
+  } else zone.hexes = zone.hexes.filter((h) => !sameCell(h, c));
+  return null;
+};
+
 // ---------- Objectives ----------
 
 export const objectiveTemplates: Record<Objective['kind'], Objective> = {
@@ -399,6 +470,7 @@ export const resizeMap = (s: ScenarioFile, width: number, height: number, fill: 
   s.monsters = s.monsters.filter((u) => inside(u.at));
   removed += before - s.monsters.length;
   for (const o of s.victory?.objectives ?? []) if (o.kind === 'hold' || o.kind === 'protect') o.hexes = o.hexes.filter(inside);
+  for (const z of s.spawnZones ?? []) z.hexes = z.hexes.filter(inside);
   if (s.map.keyPoints) {
     const gone = new Set(s.map.keyPoints.filter((k) => !inside(k.at)).map((k) => k.id));
     s.map.keyPoints = s.map.keyPoints.filter((k) => !gone.has(k.id));

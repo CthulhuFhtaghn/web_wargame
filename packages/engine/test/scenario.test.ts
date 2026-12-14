@@ -37,8 +37,12 @@ describe('scenario files', () => {
       expect(t, f.name).toBeDefined();
       expect(f.units.map((u) => u.type).sort()).toEqual([...t!.units].sort());
     }
-    expect(TWO_RIVERS.monsters).toHaveLength(24);
+    // Two weak crawlers between the rivers stand fixed; four random groups take the four spawn zones in the east.
+    expect(TWO_RIVERS.monsters).toHaveLength(2);
+    expect(TWO_RIVERS.monsterGroups).toHaveLength(4);
+    expect(TWO_RIVERS.spawnZones).toHaveLength(4);
     const s = scenarioToState(TWO_RIVERS, 1);
+    expect(s.units.filter((u) => u.side === 'monsters')).toHaveLength(24);
     expect(s.map.bridges).toHaveLength(3);
     expect(BUILTIN_SCENARIOS.twoRivers).toBe(TWO_RIVERS);
   });

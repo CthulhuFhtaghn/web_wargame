@@ -2,7 +2,7 @@
   "format": "wargame-scenario",
   "version": 1,
   "name": "Two Rivers",
-  "description": "Monsters come from the north-east corner towards the town in the south-west. Two rivers join east of the town: hold the outer one as long as you can, fall back over the inner one and the villages, and keep the monsters out of the town for 15 turns with at least 8 battalions left.",
+  "description": "Monsters come from the east, from different places every battle, towards the town in the south-west. Two rivers join east of the town: hold the outer one as long as you can, fall back over the inner one and the villages, and keep the monsters out of the town for 15 turns with at least 8 battalions left.",
   "map": {
     "width": 22,
     "height": 18,
@@ -190,10 +190,10 @@
       "id": "motorized1",
       "name": "Motorized Group",
       "units": [
-        { "type": "apc", "at": [12, 3] },
-        { "type": "motorized", "at": [13, 4] },
-        { "type": "apc", "at": [12, 4] },
-        { "type": "motorized", "at": [13, 3] }
+        { "type": "apc", "at": [13, 4] },
+        { "type": "motorized", "at": [13, 4], "aboard": true },
+        { "type": "apc", "at": [14, 5] },
+        { "type": "motorized", "at": [14, 5], "aboard": true }
       ]
     },
     {
@@ -245,30 +245,36 @@
     }
   ],
   "monsters": [
-    { "type": "carapaceCrawlers", "at": [18, 0] },
-    { "type": "crawlers", "at": [20, 0] },
-    { "type": "crawlers", "at": [19, 1] },
-    { "type": "crawlers", "at": [21, 1] },
-    { "type": "crawlers", "at": [18, 2] },
-    { "type": "hermitTank", "at": [20, 2] },
-    { "type": "hermitTank", "at": [19, 3] },
-    { "type": "carapaceCrawlers", "at": [21, 3] },
-    { "type": "crawlers", "at": [18, 4] },
-    { "type": "crawlers", "at": [20, 4] },
-    { "type": "crawlers", "at": [21, 5] },
-    { "type": "crawlers", "at": [16, 0] },
-    { "type": "carapaceCrawlers", "at": [16, 2] },
-    { "type": "crawlers", "at": [17, 3] },
-    { "type": "crawlers", "at": [16, 5] },
-    { "type": "crawlers", "at": [20, 7] },
-    { "type": "carapaceCrawlers", "at": [19, 8] },
-    { "type": "crawlers", "at": [21, 9] },
-    { "type": "crawlers", "at": [19, 10] },
-    { "type": "hermitTank", "at": [20, 11] },
-    { "type": "crawlers", "at": [21, 12] },
-    { "type": "crawlers", "at": [20, 13] },
     { "type": "crawlers", "at": [11, 0] },
     { "type": "crawlers", "at": [14, 0] }
+  ],
+  "monsterGroups": [
+    { "id": "pack1", "name": "Crawler pack 1", "units": [{ "type": "crawlers", "count": 6 }, { "type": "carapaceCrawlers", "count": 1 }] },
+    { "id": "pack2", "name": "Crawler pack 2", "units": [{ "type": "crawlers", "count": 6 }, { "type": "carapaceCrawlers", "count": 1 }] },
+    { "id": "small", "name": "Small pack", "units": [{ "type": "crawlers", "count": 3 }] },
+    { "id": "strike", "name": "Strike group", "units": [{ "type": "hermitTank", "count": 3 }, { "type": "carapaceCrawlers", "count": 2 }] }
+  ],
+  "spawnZones": [
+    {
+      "id": "north-east",
+      "name": "North-east corner",
+      "hexes": [[19, 0], [20, 0], [21, 0], [19, 1], [20, 1], [21, 1], [19, 2], [20, 2], [21, 2], [19, 3], [20, 3], [21, 3]]
+    },
+    {
+      "id": "north",
+      "name": "North, behind the river",
+      "hexes": [[16, 3], [17, 3], [18, 3], [16, 4], [17, 4], [18, 4], [16, 5], [17, 5], [18, 5], [16, 6], [17, 6], [18, 6]]
+    },
+    {
+      "id": "south-road",
+      "name": "South, by the east road",
+      "hexes": [[17, 9], [18, 9], [19, 9], [20, 9], [17, 10], [18, 10], [19, 10], [20, 10], [17, 11], [18, 11], [19, 11], [20, 11]]
+    },
+    {
+      "id": "south-east",
+      "name": "South-east corner",
+      "hexes": [[18, 13], [19, 13], [20, 13], [21, 13], [18, 14], [19, 14], [20, 14], [21, 14], [18, 15], [19, 15], [20, 15], [21, 15], [18, 16], [19, 16], [20, 16], [21, 16]]
+    }
   ],
   "victory": {
     "turnLimit": 15,

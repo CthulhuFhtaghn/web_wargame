@@ -5,16 +5,17 @@ import {
   edgeKeyToRef, fillTerrain, hasRiver, hexKey, hexToCell, moveUnit, newScenario, paintTerrain, parseHexKey, placeTemplate, placeUnit, removeForce,
   removeUnit, resizeMap, scenarioMapToGameMap, setRiver, terrainOf, toBattleVictory, toggleBridge, toggleObjectiveHex, unitAt,
   unitsIn, validateScenario, describeObjective, hasOverlayAt, overlaysOf, setOverlay,
+  addMonsterGroup, addSpawnZone, groupSize, removeMonsterGroup, removeSpawnZone, setGroupUnits, setZoneHex, zoneAt,
   KEY_POINT_KINDS, KEY_POINT_TYPES, KEY_POINT_IMAGE_MAX, keyPointAtCell, moveKeyPoint, placeKeyPoint, removeKeyPoint, toggleCaptureKeyPoint, type KeyPointKind,
   type Cell, type EdgeRef, type Objective, type ScenarioFile, type TemplateLayout, type Overlay, type Terrain, type Unit, type UnitOwner, type UnitRef,
 } from '@wargame/engine';
-import { edgeAtPixel, edgeSegment, hexCorners, mapPixelSize, pixelToHex, symbolSvg } from '../map/hexdraw.ts';
+import { edgeAtPixel, edgeSegment, hexCenter, hexCorners, mapPixelSize, pixelToHex, symbolSvg } from '../map/hexdraw.ts';
 import { counterSvg, forceTint, hitAreasSvg, objectivesSvg, overlaysSvg, riversSvg, stackSvg, terrainSvg } from '../map/render.ts';
 import { MapViewport } from '../map/viewport.ts';
 import { keyPointEffectsHtml, keyPointGlyph, keyPointPicture, keyPointsSvg } from '../map/keyPoints.ts';
 import './editor.css';
 
-type Tool = 'terrain' | 'fill' | 'overlay' | 'river' | 'bridge' | 'keypoint' | 'unit' | 'template' | 'erase' | 'objective' | 'select' | 'pan';
+type Tool = 'terrain' | 'fill' | 'overlay' | 'river' | 'bridge' | 'keypoint' | 'unit' | 'template' | 'spawn' | 'erase' | 'objective' | 'select' | 'pan';
 
 const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = [
   { id: 'terrain', name: 'Terrain', hint: 'Paint hexes: click or drag.' },
@@ -25,6 +26,7 @@ const TOOLS: { id: Tool; name: string; hint: string; mobileOnly?: boolean }[] = 
   { id: 'keypoint', name: 'Key points', hint: 'Special buildings and mission sites. Click an empty hex to add the chosen kind; click a key point to edit it, drag it to move it.' },
   { id: 'unit', name: 'Units', hint: 'Click a hex to place the chosen unit.' },
   { id: 'template', name: 'Templates', hint: 'Click a hex to place a whole ready-made force around it.' },
+  { id: 'spawn', name: 'Spawn zones', hint: 'Random monster groups: each battle every group takes a random zone no other group took and spreads over it. Click or drag hexes to add them to the chosen zone, or take them out. Players never see groups or zones.' },
   { id: 'erase', name: 'Erase', hint: 'Click or drag over units to delete them.' },
   { id: 'objective', name: 'Objective', hint: 'Click hexes to add them to the chosen objective, or take them out.' },
   { id: 'select', name: 'Select', hint: 'Click a hex to see and edit it; drag a unit to move it.' },
@@ -40,6 +42,8 @@ const store = {
   get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage may be unavailable */ } },
 };
+/** Colours of spawn zones in the editor (cycled). */
+const ZONE_COLORS = ['#e0559b', '#3fb6c9', '#e8a33d', '#9b7be0', '#68c25b', '#e06a4f', '#4f86e0', '#c9c24a'];
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ownerKey = (o: UnitOwner) => (o === 'monsters' ? 'monsters' : o.force);
 const ownerOf = (key: string): UnitOwner => (key === 'monsters' ? 'monsters' : { force: key });
@@ -90,6 +94,8 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
   let templateTo = 'new';
   let templateLayout: TemplateLayout = 'stack';
   let activeObjective = (doc.victory?.objectives ?? []).findIndex((o) => o.kind === 'hold' || o.kind === 'protect');
+  let activeZone = doc.spawnZones?.[0]?.id ?? '';
+  let groupAddType = 'crawlers';
   let selectedCell: Cell | null = null;
   let kpKind: KeyPointKind = 'command';
   /** Key point being edited (its hex). */
@@ -260,6 +266,15 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
         if (u) removeUnit(doc, u);
         break;
       }
+      case 'spawn': {
+        if (phase === 'start') {
+          if (!doc.spawnZones?.some((z) => z.id === activeZone)) activeZone = addSpawnZone(doc);
+          stroke.mode = zoneAt(doc, c)?.id !== activeZone;
+        }
+        const err = setZoneHex(doc, activeZone, c, stroke.mode);
+        if (err && phase === 'start') toast(err);
+        break;
+      }
       case 'objective': {
         if (phase === 'start') {
           const o = doc.victory?.objectives[activeObjective];
@@ -357,6 +372,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     let html = terrainSvg(map) + overlaysSvg(map) + riversSvg(map);
     const victory = toBattleVictory(doc.victory, []);
     html += objectivesSvg(victory);
+    html += zonesSvg();
     if (tool === 'objective') {
       const o = victory.objectives[activeObjective];
       if (o && (o.kind === 'hold' || o.kind === 'protect')) for (const hx of o.hexes) html += `<polygon class="ed-active-obj" points="${hexCorners(hx)}"/>`;
@@ -376,6 +392,24 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     html += '<g id="ed-hover"></g>';
     svg.innerHTML = html;
     renderHover();
+  }
+  /** Spawn zones: tinted hexes with the zone's name; strong with the Spawn zones tool, faint otherwise. */
+  function zonesSvg() {
+    const zones = doc.spawnZones ?? [];
+    if (!zones.length) return '';
+    const strong = tool === 'spawn';
+    let out = `<g class="ed-zones ${strong ? 'strong' : ''}" pointer-events="none">`;
+    zones.forEach((z, i) => {
+      const color = ZONE_COLORS[i % ZONE_COLORS.length];
+      const active = strong && z.id === activeZone;
+      for (const c of z.hexes) out += `<polygon class="ed-zone ${active ? 'active' : ''}" style="--zc:${color}" points="${hexCorners(cellToHex(c))}"/>`;
+      if (z.hexes.length) {
+        const top = [...z.hexes].sort((a, b) => a[1] - b[1] || a[0] - b[0])[0];
+        const { x, y } = hexCenter(cellToHex(top));
+        out += `<text class="ed-zone-label" x="${x}" y="${y - 22}" style="--zc:${color}">${esc(z.name)}</text>`;
+      }
+    });
+    return out + '</g>';
   }
   function renderHover() {
     const g = document.getElementById('ed-hover');
@@ -436,6 +470,9 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
           <div class="muted ed-hint">Units fill the clicked hex first, then the nearest free hexes.</div>`;
         break;
       }
+      case 'spawn':
+        o.innerHTML = spawnPanel();
+        break;
       case 'objective': {
         const list = (doc.victory?.objectives ?? []).map((ob, i) => ({ ob, i })).filter(({ ob }) => ob.kind === 'hold' || ob.kind === 'protect');
         o.innerHTML = `<h3>Objective to mark</h3>${list.length ? list.map(({ ob, i }) => `<button data-objective="${i}" class="ed-wide ${i === activeObjective ? 'active' : ''}">${esc(describeObjective(toBattleVictory({ objectives: [ob] }, []).objectives[0]))} · ${'hexes' in ob ? ob.hexes.length : 0} hex</button>`).join('') : '<div class="muted">No hold or protect objective yet: the first click adds a hold objective.</div>'}
@@ -449,6 +486,32 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       default:
         o.innerHTML = '';
     }
+  }
+
+  function spawnPanel() {
+    const groups = doc.monsterGroups ?? [];
+    const zones = doc.spawnZones ?? [];
+    const monsters = Object.values(UNIT_TYPES).filter((t) => t.side === 'monsters');
+    const icon = (type: string) => `<svg viewBox="-14 -9 28 18" width="22" height="14">${symbolSvg(UNIT_TYPES[type]?.symbol ?? 'monster')}</svg>`;
+    const groupRow = (g: (typeof groups)[number]) => `<div class="ed-obj ed-group">
+      <div class="ed-row"><input data-group-name="${esc(g.id)}" value="${esc(g.name)}"><span class="muted">${groupSize(g)} u.</span><button data-group-del="${esc(g.id)}" title="Delete the group">✕</button></div>
+      ${g.units.map((u) => `<div class="ed-row ed-tpl-icons">${icon(u.type)}<span class="ed-grow">${esc(UNIT_TYPES[u.type]?.name ?? u.type)}</span>
+        <input type="number" min="0" max="99" value="${u.count}" data-group-count="${esc(g.id)}|${esc(u.type)}"></div>`).join('')}
+      <div class="ed-row"><select data-group-add-type>${monsters.map((t) => `<option value="${t.id}" ${t.id === groupAddType ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select><button data-group-add="${esc(g.id)}">+ Add</button></div>
+    </div>`;
+    const zoneRow = (z: (typeof zones)[number], i: number) => `<div class="ed-row ed-zone-row ${z.id === activeZone ? 'active' : ''}">
+      <button data-zone="${esc(z.id)}" class="${z.id === activeZone ? 'active' : ''}" title="Mark hexes of this zone"><span class="force-dot" style="background:${ZONE_COLORS[i % ZONE_COLORS.length]}"></span>Mark</button>
+      <input data-zone-name="${esc(z.id)}" value="${esc(z.name)}"><span class="muted">${z.hexes.length} hex</span><button data-zone-del="${esc(z.id)}" title="Delete the zone">✕</button></div>`;
+    const status = !groups.length && !zones.length ? 'No random groups yet.'
+      : groups.length > zones.length ? `✗ ${groups.length} groups need at least ${groups.length} zones.`
+      : `${groups.length} group(s), ${zones.length} zone(s): ${zones.length - groups.length} zone(s) stay empty each battle.`;
+    return `<h3>Monster groups</h3>
+      ${groups.length ? groups.map(groupRow).join('') : '<div class="muted">A group is a set of monsters that is not on the map: it appears in a random zone at the start of the battle.</div>'}
+      <button id="ed-add-group" style="margin:6px 0 12px">+ Group</button>
+      <h3>Zones</h3>
+      ${zones.length ? zones.map(zoneRow).join('') : '<div class="muted">No zones yet: the first click on the map adds one.</div>'}
+      <button id="ed-add-zone" style="margin:6px 0 8px">+ Zone</button>
+      <div class="muted ed-hint">${status}</div>`;
   }
 
   /** Edit form for the selected key point. */
@@ -498,8 +561,10 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     };
     const ov = overlaysOf(doc, c).map((x) => OVERLAY_NAME[x].toLowerCase());
     const kp = keyPointAtCell(doc, c);
+    const zone = zoneAt(doc, c);
     return `<h3>Hex ${c[0]}, ${c[1]}</h3><div>${t[0].toUpperCase() + t.slice(1)}${ov.length ? ` + ${ov.join(', ')}` : ''} · holds ${STACK_LIMIT[t]}</div>
       ${kp ? `<div class="ed-row"><span>◆ Key point: <b>${esc(kp.name)}</b></span><button data-kp-edit="${c.join(',')}">Edit</button></div>` : ''}
+      ${zone ? `<div class="muted">Spawn zone "${esc(zone.name)}"</div>` : ''}
       ${here.length ? here.map(unitRow).join('') : '<div class="muted" style="margin-top:6px">No units.</div>'}`;
   }
 
@@ -601,6 +666,15 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     if (d.templateTo) { templateTo = d.templateTo; return render(); }
     if (d.templateLayout) { templateLayout = d.templateLayout as TemplateLayout; return render(); }
     if (d.objective) { activeObjective = Number(d.objective); return render(); }
+    if (d.zone) { activeZone = d.zone; return render(); }
+    if (d.zoneDel) return change(() => { removeSpawnZone(doc, d.zoneDel!); if (activeZone === d.zoneDel) activeZone = doc.spawnZones?.[0]?.id ?? ''; });
+    if (d.groupDel) return change(() => removeMonsterGroup(doc, d.groupDel!));
+    if (d.groupAdd) return change(() => {
+      const g = doc.monsterGroups?.find((x) => x.id === d.groupAdd);
+      const have = g?.units.find((u) => u.type === groupAddType)?.count ?? 0;
+      const err = setGroupUnits(doc, d.groupAdd!, groupAddType, have + 1);
+      if (err) toast(err);
+    });
     if (d.kpKindPick) { kpKind = d.kpKindPick as KeyPointKind; selectedKp = null; return render(); }
     if (d.kpEdit !== undefined) { selectedKp = d.kpEdit.split(',').map(Number) as Cell; return setTool('keypoint'); }
     if (d.kpUpload !== undefined) return $<HTMLInputElement>('ed-kp-file').click();
@@ -618,6 +692,8 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     if (d.builtin && BUILTIN_SCENARIOS[d.builtin]) return replaceDoc(structuredClone(BUILTIN_SCENARIOS[d.builtin]));
     switch (b.id) {
       case 'ed-add-force': return change(() => { placeOwner = addForce(doc); });
+      case 'ed-add-group': return change(() => { const id = addMonsterGroup(doc); setGroupUnits(doc, id, groupAddType, 3); });
+      case 'ed-add-zone': return change(() => { activeZone = addSpawnZone(doc); });
       case 'ed-resize': {
         const w = Number($<HTMLInputElement>('ed-w').value), h = Number($<HTMLInputElement>('ed-h').value);
         if (!(w >= 1 && h >= 1 && Number.isInteger(w) && Number.isInteger(h))) return toast('Width and height must be whole numbers from 1');
@@ -653,6 +729,7 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
     selectedCell = null;
     selectedUnit = null;
     activeObjective = -1;
+    activeZone = doc.spawnZones?.[0]?.id ?? '';
     vp.refit();
     render();
   };
@@ -669,6 +746,10 @@ export function startEditor(battleHtml: string, startBattle: () => void) {
       if (!doc.victory.objectives.length && !doc.victory.turnLimit) delete doc.victory;
     });
     if (el.id === 'ed-file-input') return void openFile(el);
+    if ('groupAddType' in d) { groupAddType = el.value; return; }
+    if (d.groupName) return change(() => { const g = doc.monsterGroups?.find((x) => x.id === d.groupName); if (g) g.name = el.value.trim() || g.id; });
+    if (d.zoneName) return change(() => { const z = doc.spawnZones?.find((x) => x.id === d.zoneName); if (z) z.name = el.value.trim() || z.id; });
+    if (d.groupCount) { const [g, t] = d.groupCount.split('|'); return change(() => { setGroupUnits(doc, g, t, num); }); }
     if (el.id === 'ed-kp-file') { const f = el.files?.[0]; el.value = ''; if (f) void loadPicture(f); return; }
     const kp = selectedKp ? keyPointAtCell(doc, selectedKp) : undefined;
     if (kp && d.kpName !== undefined) return change(() => { kp.name = el.value.trim() || KEY_POINT_TYPES[kp.kind].name; });

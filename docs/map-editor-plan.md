@@ -59,6 +59,14 @@ One JSON file = one scenario (map + forces + objectives). Stored with the `.wgma
   "monsters": [
     { "type": "crawlers", "at": [12, 2] }
   ],
+  // Optional: random monster groups, off the map until the battle starts (see below).
+  "monsterGroups": [
+    { "id": "group1", "name": "Northern pack", "units": [{ "type": "crawlers", "count": 3 }, { "type": "hermitTank", "count": 1 }] }
+  ],
+  "spawnZones": [
+    { "id": "zone1", "name": "Forest edge", "hexes": [[10, 1], [11, 1], [11, 2]] },
+    { "id": "zone2", "name": "Ford", "hexes": [[12, 6], [13, 6]] }
+  ],
   "victory": {
     "turnLimit": 12,               // optional; when reached without a win, the players lose
     "objectives": [
@@ -85,6 +93,7 @@ Why this shape:
   - `protect`: a monster must never end a turn in any of these hexes.
   - `survive`: at least `minUnits` player units (or `minHpPercent` of total HP) alive at the turn limit.
   Each objective has an optional `name` shown on the map and in the battle panel. More kinds (exit units off a map edge, per-force objectives) can be added later without breaking files.
+- **Random monster groups** (`monsterGroups`, `spawnZones`, `spawnZones.ts`). A group is a named list of monster types with counts that is not on the map in the file. At battle start (`scenarioToState`) the zones are shuffled and every group takes its own zone, so no two groups share one and extra zones stay empty. Units spread evenly: one per hex while there are more free hexes than units left, chosen far apart (a lone unit takes the hex nearest the middle); a group bigger than its zone fills hexes in turns up to the stack limit. Hexes with player units are skipped. Validation: at least as many zones as groups, a hex in one zone only, and every zone has room for the biggest group. Only the editor shows groups and zones (tool "Spawn zones"); the battle gets ordinary monsters, so names and zones never reach players.
 
 Engine API (new file `packages/engine/src/scenarioFile.ts`):
 

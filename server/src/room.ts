@@ -140,14 +140,14 @@ export class BattleRoom {
     } else {
       // Validate against what this side can see, so the check itself leaks no hidden info.
       const view = viewFor(this.state, unit.side);
-      const res = validateOrder(view.map, view.units, new Set(view.visible), unit, order);
+      const res = validateOrder(view.map, view.units, new Set(view.visible), unit, order, view.orders);
       if (!res.ok) return player.conn.send({ t: 'error', message: res.error });
       this.state.orders[unitId] = res.order;
     }
     this.broadcast();
   }
 
-  /** Standing orders (return fire, retreat): kept on the unit from turn to turn. */
+  /** Standing orders (return fire, retreat, who may board a transport): kept on the unit from turn to turn. */
   private setStance(player: Player, unitId: string, stance: Stance) {
     if (this.phase !== 'battle' || this.state.status !== 'orders') return;
     const unit = this.state.units.find((u) => u.id === unitId);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RIVER_BRIDGEHEAD, takeForceError, type ScenarioFile, type ServerMessage } from '@wargame/engine';
+import { RIVER_BRIDGEHEAD, TWO_RIVERS, takeForceError, type ScenarioFile, type ServerMessage } from '@wargame/engine';
 import { BattleRoom } from '../src/room.ts';
 
 const client = (room: BattleRoom, token: string) => {
@@ -137,11 +137,11 @@ describe('lobby', () => {
 });
 
 describe('battle room', () => {
-  it('plays River Bridgehead by default', () => {
+  it('plays Two Rivers by default', () => {
     const room = new BattleRoom();
     const a = client(room, 'a');
-    expect(a.state().view.name).toBe(RIVER_BRIDGEHEAD.name);
-    expect(a.state().slots).toHaveLength(RIVER_BRIDGEHEAD.forces.length);
+    expect(a.state().view.name).toBe(TWO_RIVERS.name);
+    expect(a.state().slots).toHaveLength(TWO_RIVERS.forces.length);
   });
 
   it('restarts on a map sent by a client and goes back to the lobby', () => {
@@ -170,6 +170,6 @@ describe('battle room', () => {
     bad.monsters = [];
     a.send({ t: 'restart', scenario: bad });
     expect(a.errors()).toEqual(['Map rejected: At least one monster is required']);
-    expect(a.state().view.name).toBe(RIVER_BRIDGEHEAD.name);
+    expect(a.state().view.name).toBe(TWO_RIVERS.name);
   });
 });
